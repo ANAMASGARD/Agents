@@ -11,9 +11,42 @@ import Testing
             from: Data(#"{"type":"overheard","who":"nobody","confidence":0.5}"#.utf8))
 
         #expect(event.type == "overheard")
-        #expect(event.kind == nil)
+        #expect(event.kind.rawValue == "overheard")
+        #expect(event.kind != .heard)
         #expect(event["who"].stringValue == "nobody")
         #expect(event["confidence"].numberValue == 0.5)
+    }
+
+    /// Every frame the router's `frameOf` writes has a constant here with the same name, so an
+    /// event added there, or a constant spelled differently, fails this. A frame the router stops
+    /// writing keeps its constant, since older routers still send it.
+    @Test func everyFrameTheRouterWritesIsAKindNamedHere() throws {
+        let repo = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().appendingPathComponent("../../../../..").standardized
+        let router = try String(
+            contentsOf: repo.appendingPathComponent("acceleration/internal/api/sessionws.go"), encoding: .utf8)
+        // `"tool_call." + phase` is written whole as each phase `tool_call_state.go` declares.
+        let phases = try String(
+            contentsOf: repo.appendingPathComponent("acceleration/internal/session/tool_call_state.go"), encoding: .utf8
+        ).matches(of: /ToolCallPhase = "([a-z_]+)"/).map { "tool_call.\($0.output.1)" }
+        let written = Set(router.matches(of: /"type":\s*"([A-Za-z0-9_.]+)"/).map { String($0.output.1) })
+            .subtracting(["tool_call."])
+            .union(phases)
+        let named: [AgentEvent.Kind] = [
+            .joined, .participantJoined, .participantLeft, .hearing, .heard, .decision, .responding,
+            .responseDelta, .reasoningDelta, .uiDelta, .uiCompleted, .responded, .spoke, .turn,
+            .delegated, .taskSettled, .taskCancelled, .toolCall, .toolCancel, .toolHeld, .toolStarted,
+            .toolUpdated, .toolRan, .toolCallStarted, .toolCallProgress, .toolCallFinished,
+            .transferred, .pressed, .lookedUp, .backchannel, .interrupted, .overlapDecided,
+            .conversationCompacted, .connectorScopeRequired, .error, .left, .said, .speaking, .blocked,
+            .modelCall, .modelsChanged, .toolApprovalIgnored, .toolResultIgnored, .connectorUnavailable,
+            .conversationUpdated, .commandAccepted, .commandStopped, .resumed,
+        ]
+
+        #expect(written.count > 40, "frameOf was not read: \(written.sorted())")
+        #expect(phases.count == 3, "tool_call_state.go's phases were not read: \(phases)")
+        let unnamed = written.subtracting(named.map(\.rawValue))
+        #expect(unnamed.isEmpty, "the router writes frames AgentEvent.Kind does not name: \(unnamed.sorted())")
     }
 
     @Test func anEventWithoutATypeIsRefused() {
