@@ -127,6 +127,99 @@ class AgentSessionTest {
     }
 
     @Test
+    fun `a question the router refused is taken back, and one that may have started a turn stays`() = runBlocking {
+        val refused = Reply(400, envelope("invalid_request", "validation_failed", "text is too long"))
+        val gateway = Reply(502, "<html>bad gateway</html>")
+        val dropped = Reply(202, ASKED, hangUp = true)
+        for ((reply, kept) in listOf(refused to false, gateway to true, dropped to true)) {
+            router.answer = { if (it.path.endsWith("/responses")) reply else Reply(201, SESSION) }
+            val chat = AgentSession(agents.backend, agents.sessions.get("s1"), emptyList())
+
+            assertFailsWith<AgentsException> { chat.responses.create("Where is order 1042?") }
+
+            assertEquals("/v1/agents/sessions/s1/responses", router.requests.last().path)
+            assertEquals(if (kept) listOf("Where is order 1042?") else emptyList(), chat.conversation.value.turns.map { it.text }, "${reply.status}")
+            chat.close()
+        }
+    }
+
+    @Test
+    fun `a question that never left the device is taken back`() = runBlocking {
+        val session = agents.sessions.get("s1")
+        val nobodyThere = Backend("http://127.0.0.1:1", customerId = "acme")
+        val nobodySignedIn = Backend("http://127.0.0.1:1", apiKey = "key")
+        for (backend in listOf(nobodyThere, nobodySignedIn)) {
+            val chat = AgentSession(backend, session, emptyList())
+
+            assertFailsWith<AgentsException> { chat.responses.create("Where is order 1042?") }
+
+            assertEquals(emptyList(), chat.conversation.value.turns)
+            chat.close()
+            backend.close()
+        }
+    }
+
+    @Test
+    fun `a question whose connection drops before the answer is sent once and kept`() = runBlocking {
+        router.answer = { if (it.path.endsWith("/responses")) Reply(202, ASKED, hangUp = true) else Reply(201, SESSION) }
+        val chat = AgentSession(agents.backend, agents.sessions.get("s1"), emptyList())
+
+        assertFailsWith<AgentsException.Transport> { chat.responses.create("Where is order 1042?") }
+
+        assertEquals(1, router.requests.count { it.path.endsWith("/responses") }, "the question was sent again after the drop")
+        assertEquals(listOf("Where is order 1042?"), chat.conversation.value.turns.map { it.text })
+        chat.close()
+    }
+
+    @Test
+    fun `a question whose token the app could not give is taken back`() = runBlocking {
+        val session = agents.sessions.get("s1")
+        router.answer = {
+            if (it.path.endsWith("/responses")) Reply(401, envelope("authentication", "unauthenticated", "token expired")) else Reply(201, SESSION)
+        }
+        // Failing at once, and failing when asked again after the router refused the first token.
+        for (failsOn in listOf(1, 2)) {
+            val asked = AtomicInteger()
+            val backend = Backend(router.url, apiKey = "key")
+            backend.setUser(User("john")) {
+                if (asked.incrementAndGet() == failsOn) throw IllegalStateException("the app's token backend broke")
+                "token-${asked.get()}"
+            }
+            val chat = AgentSession(backend, session, emptyList())
+
+            assertFailsWith<IllegalStateException> { chat.responses.create("Where is order 1042?") }
+
+            assertEquals(emptyList(), chat.conversation.value.turns, "failing on ask $failsOn")
+            chat.close()
+            backend.close()
+        }
+    }
+
+    @Test
+    fun `a question cancelled before it left the device is taken back`() = runBlocking {
+        val session = agents.sessions.get("s1")
+        val waiting = CompletableDeferred<Unit>()
+        val backend = Backend(router.url, apiKey = "key")
+        val asked = AtomicInteger()
+        backend.setUser(User("john")) {
+            // Held only the first time: closing the session afterwards may ask for a token too.
+            if (asked.incrementAndGet() > 1) return@setUser "token"
+            waiting.complete(Unit)
+            awaitCancellation()
+        }
+        val chat = AgentSession(backend, session, emptyList())
+        val asking = launch { chat.responses.create("Where is order 1042?") }
+        waiting.await()
+        assertEquals(1, chat.conversation.value.turns.size)
+
+        asking.cancelAndJoin()
+
+        assertEquals(emptyList(), chat.conversation.value.turns)
+        chat.close()
+        backend.close()
+    }
+
+    @Test
     fun `every question carries a fresh request id, one showing the agent something too`() = runBlocking {
         val chat = agents.chat()
 
