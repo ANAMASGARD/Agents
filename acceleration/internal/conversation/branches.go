@@ -658,8 +658,8 @@ func (c *Conversation) readUpTo(ctx context.Context, client *getstream.Stream, b
 	return page, nil
 }
 
-// resent takes the commands of messages sent again into the ledger, so a retry of one is
-// known as it is after a reopen.
+// resent records the commands of the messages a branch switch sent again, as a reopen reads
+// them, so a command sent again with the same id is answered as a duplicate.
 func (c *Conversation) resent(messages []Message) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -742,7 +742,7 @@ func (sw switcher) rewind(ctx context.Context, target RewindTarget, read func(be
 	if err := sw.branches.Insert(ctx, &row); err != nil {
 		return rewound{}, err
 	}
-	if err := sw.branches.UpsertMany(ctx, copiesOf(row, hidden, responseOf(tail.Messages[0]))); err != nil {
+	if err := sw.branches.UpsertMany(ctx, copiesOf(row, hidden, responseOf(tail.Messages[0]), sw.cid, sw.agent)); err != nil {
 		return rewound{}, err
 	}
 	if len(hidden) > 0 {
@@ -770,7 +770,7 @@ func (sw switcher) rewind(ctx context.Context, target RewindTarget, read func(be
 			if tail, hidden, err = sw.tailFrom(ctx, target); err != nil {
 				break
 			}
-			if err = sw.branches.UpsertMany(ctx, copiesOf(row, hidden, responseOf(tail.Messages[0]))); err != nil {
+			if err = sw.branches.UpsertMany(ctx, copiesOf(row, hidden, responseOf(tail.Messages[0]), sw.cid, sw.agent)); err != nil {
 				return rewound{}, err
 			}
 		}
@@ -1050,6 +1050,14 @@ func (sw switcher) resend(ctx context.Context, row store.AgentBranchSwitch, chos
 				return out, err
 			}
 		}
+		if readable && !readsAsWritten(sw.cid, sw.agent, *req.UserID, read.Role) {
+			// Anybody in the channel can write a message that carries the agent's fields. A copy of
+			// one somebody else wrote is that person's message, as a reopen reads it (readPage).
+			created := m.ChatCreatedAt
+			read, readable = messageFromPerson(getstream.MessageResponse{ID: *req.ID, Text: *req.Text,
+				User: getstream.UserResponse{ID: *req.UserID}, CreatedAt: getstream.Timestamp{Time: &created},
+				Attachments: req.Attachments})
+		}
 		if readable {
 			out = append(out, read)
 		}
@@ -1087,12 +1095,16 @@ type heldMessage struct {
 // that answers it. Any other, as a customer's backend writes into the channel or a router from
 // before messages carried their response wrote, is listed under the response of the newest
 // message before it that has one, the turn it was written during: before is that of the
-// message the channel is rewound to, for the first.
-func copiesOf(row store.AgentBranchSwitch, messages []getstream.MessageResponse, before string) []store.AgentBranchMessage {
+// message the channel is rewound to, for the first. A message somebody other than the agent
+// wrote as a reply is one of those others, whatever response it names (readsAsWritten).
+func copiesOf(row store.AgentBranchSwitch, messages []getstream.MessageResponse, before, cid, agentID string) []store.AgentBranchMessage {
 	responses := map[string]string{}
 	answering := map[string]string{}
 	for _, m := range messages {
 		runtime, _ := m.Custom["support_runtime"].(map[string]any)
+		if role, _ := runtime["role"].(string); !readsAsWritten(cid, agentID, m.User.ID, role) {
+			continue
+		}
 		responses[m.ID] = responseOf(m)
 		if question, _ := runtime["question_id"].(string); question != "" && runtime["role"] == "assistant" && responses[m.ID] != "" {
 			answering[question] = responses[m.ID]
@@ -1198,8 +1210,12 @@ const maxScanPages = 100
 
 // ResponseMessages finds the messages of responseID in the channel, newest first, by the
 // response id they carry (BranchField). A regenerated reply answers a question another
-// response asked, questionResponseID, whose message carries that one's id.
+// response asked, questionResponseID, whose message carries that one's id. Only the agent's
+// own messages are read as replies (readsAsWritten).
 func (c *Conversation) ResponseMessages(ctx context.Context, responseID, questionResponseID string) (ResponseMessages, error) {
+	c.mu.Lock()
+	cid, agentID := c.data.CID, c.data.Agent
+	c.mu.Unlock()
 	var found ResponseMessages
 	asking := ""
 	err := c.scanBack(ctx, func(m getstream.MessageResponse) bool {
@@ -1207,6 +1223,8 @@ func (c *Conversation) ResponseMessages(ctx context.Context, responseID, questio
 		runtime, _ := m.Custom["support_runtime"].(map[string]any)
 		role, _ := runtime["role"].(string)
 		switch {
+		case !readsAsWritten(cid, agentID, m.User.ID, role):
+			return false
 		case found.Reply == "" && role == "assistant" && b != nil && b.ResponseID == responseID:
 			found.Reply = m.ID
 			asking, _ = runtime["question_id"].(string)
