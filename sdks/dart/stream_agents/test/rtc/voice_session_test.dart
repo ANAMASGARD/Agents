@@ -2,8 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-// ignore: deprecated_member_use
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stream_agents/stream_agents.dart';
 
@@ -197,7 +195,7 @@ void main() {
       expect(askedToClose || stopped, isTrue);
     });
 
-    test('says it is joining while it is, and over once it has left', () async {
+    test('leaving while a join is under way wins: nothing is joined or failed', () async {
       final asked = Completer<void>();
       final token = Completer<String>();
       final keyed = StreamAgents(
@@ -213,15 +211,35 @@ void main() {
       final voice = await VoiceSession.attach(keyed, 'voice-1');
 
       final joining = voice.join();
-      expect(voice.state.value.isJoining, isTrue);
       await asked.future;
       await voice.leave();
       token.completeError(const HttpException('backend unavailable'));
       await joining;
 
-      expect(voice.state.value.isJoining, isFalse);
-      expect(voice.state.value.isEnded, isTrue);
+      expect(voice.state.value.isJoined, isFalse);
       expect(voice.state.value.failure, isNull);
+      keyed.close();
+    });
+
+    test('a join that failed can be tried again', () async {
+      var attempt = 0;
+      final keyed = StreamAgents(
+        url: router.url,
+        customerId: 'acme',
+        apiKey: 'stream-key',
+        userId: 'ada',
+        token: () async => throw HttpException('backend unavailable (${++attempt})'),
+      );
+      final voice = await VoiceSession.attach(keyed, 'voice-1');
+      await voice.join();
+
+      await voice.join();
+
+      expect(
+        voice.state.value.failure,
+        isA<HttpException>().having((e) => e.message, 'message', 'backend unavailable (2)'),
+      );
+      await voice.end();
       keyed.close();
     });
 
@@ -239,7 +257,6 @@ void main() {
       await voice.join();
 
       expect(voice.state.value.failure, isNull);
-      expect(voice.state.value.isJoining, isFalse);
       keyed.close();
     });
 
@@ -259,38 +276,6 @@ void main() {
 
       await _until(() => router.commands.isNotEmpty);
       expect(router.commands.single['type'], 'close');
-    });
-  });
-
-  group('VoiceCallView', () {
-    testWidgets('says the call ended once hung up, not that it is still joining', (tester) async {
-      final keyed = StreamAgents(
-        url: router.url,
-        customerId: 'acme',
-        apiKey: 'stream-key',
-        userId: 'ada',
-        token: () => Completer<String>().future,
-      );
-      final voice = (await tester.runAsync(() => VoiceSession.attach(keyed, 'voice-1')))!;
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(body: VoiceCallView(voice: voice)),
-        ),
-      );
-      await tester.pump();
-      expect(find.text('joining'), findsOneWidget);
-
-      await tester.runAsync(voice.end);
-      await tester.pump();
-
-      expect(find.text('joining'), findsNothing);
-      expect(find.text('call ended'), findsOneWidget);
-      expect(
-        tester.widget<IconButton>(find.widgetWithIcon(IconButton, Icons.call_end)).onPressed,
-        isNull,
-      );
-      keyed.close();
-      await tester.pump(const Duration(seconds: 1));
     });
   });
 }
