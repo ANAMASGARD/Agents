@@ -856,7 +856,7 @@ func (s *AgentSuite) TestANativeCallOfAToolTheModelIsNotOfferedIsNotRun() {
 	s.nativeSend(peer, `{"type":"response.function_call_arguments.done","response_id":"r1","call_id":"call1","name":"refund_order","arguments":"{}"}`)
 
 	ran := s.awaitToolRan()
-	s.ErrorContains(ran.Err, "not one of the model's tools")
+	s.ErrorContains(ran.Err, "not one of your tools")
 	s.Empty(runner.asked(), "a tool the model is not offered, and so asks no approval for, was run")
 }
 
@@ -907,7 +907,7 @@ func (s *AgentSuite) TestNativeToolCancellationBeforeExecution() {
 	stopped := newPipeline(s.ctx, true)
 	stopped.running.Add(1)
 	s.agent.receiveSTS(stopped, source, make(chan sts.Event, 1))
-	s.agent.executeTool(ctx, cancel, requested)
+	s.agent.executeTool(ctx, cancel, requested, nil)
 	s.Eventually(func() bool { return countOf[ToolRan](s.reported()) == 1 }, time.Second, time.Millisecond)
 	result, _ := firstOf[ToolRan](s.reported())
 	s.ErrorIs(result.Err, context.Canceled)
