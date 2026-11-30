@@ -1930,6 +1930,7 @@ A call's transcript, its timeline and a campaign's outcome read every line marke
 When the router cannot read or change a row because the database failed, it now sends a 500 and logs the error. Before, it sent a 404, for example "no such session" or "no such agent config". A client then dropped a session that was still there, or a delete that failed looked done. A 404 now means only that the row does not exist. A session that names its agent by name gets a 500 for a database failure, not a 400 with the text of the database error. The voice socket sends "something went wrong" in its error frame when it cannot read the agent config, not the text of the error (AI-3491).
 
 ## Breaking Changes
+- Swift SDK: `agents.chat` and `agents.voice` open as `sessions.create` does, watched by the time they return, and `agents.voice` returns a `VoiceSession` rather than an `AgentSession` (its `.session`). `VoiceSession.start(agents:_:)` takes `SessionOptions` (#2788).
 
 - Swift SDK: `setUser(_:token:)` takes Stream Chat's `TokenProvider`, the closure a `ChatClient` connects with, and the SDK's own `TokenProvider` is gone; naming `Token` needs `import StreamChat` (#2790).
 
