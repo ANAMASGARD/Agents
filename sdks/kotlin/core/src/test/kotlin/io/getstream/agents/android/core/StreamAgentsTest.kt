@@ -11,6 +11,11 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -614,6 +619,17 @@ class VisionAgentsTest {
     }
 
     @Test
+    fun `a 403 for any other reason than a server-side path is not one`() = runTest {
+        for (code in listOf("account_suspended", "tier_limit_reached", "forbidden")) {
+            router.answer = { Reply(403, envelope("permission", code, "refused")) }
+
+            val refused = assertFailsWith<AgentsException.Http> { agents.sessions.get("s1") }
+
+            assertFalse(refused.isServerSideOnly, code)
+        }
+    }
+
+    @Test
     fun `a refusal carries what the router said and the request id to quote`() = runTest {
         router.answer = {
             Reply(404, envelope("not_found", "session_not_found", "no session s1"), mapOf("X-Request-Id" to "req-1"))
@@ -821,6 +837,182 @@ class VisionAgentsTest {
         val stored = Json.parseToJsonElement(store.read()!!).jsonObject
         assertEquals("guest-2", stored["id"]?.jsonPrimitive?.content)
         assertEquals("s9", stored["refresh_secret"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun `a guest whose token is refused is renewed through their store and the request goes through`() = runTest {
+        val store = FileGuestStore(File(Files.createTempDirectory("guest").toFile(), "guest.json"))
+        store.write("""{"id":"guest-1","token":"old","expires_at":"2999-01-01T00:00:00Z","refresh_secret":"s1"}""")
+        router.answer = {
+            when {
+                it.method == "POST" ->
+                    Reply(201, """{"id":"guest-1","token":"new","expires_at":"2999-01-01T00:00:00Z","refresh_secret":"s2"}""")
+                // The router stops taking a guest token a day after it was minted.
+                it.header("Authorization") == "Bearer old" -> Reply(401, envelope("authentication", "unauthenticated", "expired"))
+                else -> Reply(200, sessionJson())
+            }
+        }
+        val keyed = StreamAgents(url = router.url, apiKey = "key")
+        keyed.setUser(keyed.guestUser(store = store))
+
+        val session = keyed.sessions.get("s1")
+
+        assertEquals("s1", session.id)
+        val (refused, renewal, retried) = router.requests.toList()
+        assertEquals("Bearer old", refused.header("Authorization"))
+        assertEquals("/v1/agents/guests", renewal.path)
+        assertEquals("anonymous", renewal.header("Stream-Auth-Type"), "the expired token proves nothing")
+        assertNull(renewal.header("Authorization"))
+        assertEquals("""{"id":"guest-1","refresh_secret":"s1"}""", renewal.body)
+        assertEquals("Bearer new", retried.header("Authorization"))
+        assertEquals("s2", Json.parseToJsonElement(store.read()!!).jsonObject["refresh_secret"]?.jsonPrimitive?.content)
+        keyed.close()
+    }
+
+    @Test
+    fun `two renewals at once spend the secret once`() = runTest {
+        val store = FileGuestStore(File(Files.createTempDirectory("guest").toFile(), "guest.json"))
+        store.write("""{"id":"guest-1","token":"old","expires_at":"2020-01-01T00:00:00Z","refresh_secret":"s1"}""")
+        router.answer = {
+            // Long enough for the second renewal to start before the first is answered.
+            Thread.sleep(200)
+            Reply(201, """{"id":"guest-1","token":"new","expires_at":"2999-01-01T00:00:00Z","refresh_secret":"s2"}""")
+        }
+
+        val renewed = coroutineScope {
+            listOf(async { agents.guestUser(store = store) }, async { agents.guestUser(store = store) }).awaitAll()
+        }
+
+        assertEquals(listOf("new", "new"), renewed.map { it.token })
+        assertEquals(1, router.requests.size, "a secret works once")
+    }
+
+    @Test
+    fun `two requests refused for one expired guest token renew the guest once`() = runBlocking {
+        val store = FileGuestStore(File(Files.createTempDirectory("guest").toFile(), "guest.json"))
+        store.write("""{"id":"guest-1","token":"old","expires_at":"2999-01-01T00:00:00Z","refresh_secret":"s1"}""")
+        val minted = AtomicInteger()
+        router.answer = {
+            when {
+                it.method == "POST" -> {
+                    val n = minted.incrementAndGet()
+                    Reply(201, """{"id":"guest-1","token":"new-$n","expires_at":"2999-01-01T00:00:00Z","refresh_secret":"s${n + 1}"}""")
+                }
+                it.header("Authorization") == "Bearer old" -> {
+                    // Long enough for the second refusal to arrive after the first was renewed.
+                    Thread.sleep(300)
+                    Reply(401, envelope("authentication", "unauthenticated", "expired"))
+                }
+                else -> Reply(200, sessionJson())
+            }
+        }
+        val keyed = StreamAgents(url = router.url, apiKey = "key")
+        keyed.setUser(keyed.guestUser(store = store))
+
+        listOf(
+            async(Dispatchers.IO) { keyed.sessions.get("s1") },
+            async(Dispatchers.IO) {
+                Thread.sleep(100)
+                keyed.sessions.get("s1")
+            },
+        ).awaitAll()
+
+        assertEquals(1, minted.get(), "a refusal of a token already renewed spent another secret")
+        keyed.close()
+    }
+
+    @Test
+    fun `a guest set again after signing out is not renewed through the store they left`() = runTest {
+        val store = FileGuestStore(File(Files.createTempDirectory("guest").toFile(), "guest.json"))
+        store.write("""{"id":"guest-1","token":"old","expires_at":"2999-01-01T00:00:00Z","refresh_secret":"s1"}""")
+        router.answer = {
+            if (it.method == "POST") Reply(201, """{"id":"guest-1","token":"new","refresh_secret":"s2"}""")
+            else Reply(401, envelope("authentication", "unauthenticated", "expired"))
+        }
+        val keyed = StreamAgents(url = router.url, apiKey = "key")
+        val guest = keyed.guestUser(store = store)
+        keyed.setUser(guest)
+
+        keyed.backend.clearUser()
+        keyed.setUser(guest)
+
+        assertFailsWith<AgentsException.Http> { keyed.sessions.get("s1") }
+        assertEquals(emptyList(), router.requests.filter { it.method == "POST" }.map { it.path })
+        keyed.close()
+    }
+
+    @Test
+    fun `a guest forgotten while their token is renewed stays forgotten`() = runBlocking {
+        val store = FileGuestStore(File(Files.createTempDirectory("guest").toFile(), "guest.json"))
+        store.write("""{"id":"guest-1","token":"old","expires_at":"2999-01-01T00:00:00Z","refresh_secret":"s1"}""")
+        router.answer = {
+            when {
+                it.method == "POST" -> {
+                    // Long enough for the person to sign out before the renewal is answered.
+                    Thread.sleep(300)
+                    Reply(201, """{"id":"guest-1","token":"new","expires_at":"2999-01-01T00:00:00Z","refresh_secret":"s2"}""")
+                }
+                it.header("Authorization") == "Bearer old" -> Reply(401, envelope("authentication", "unauthenticated", "expired"))
+                else -> Reply(200, sessionJson())
+            }
+        }
+        val keyed = StreamAgents(url = router.url, apiKey = "key")
+        keyed.setUser(keyed.guestUser(store = store))
+
+        val request = async(Dispatchers.IO) { runCatching { keyed.sessions.get("s1") } }
+        Thread.sleep(150)
+        keyed.forgetGuest(store)
+        val answered = request.await()
+
+        assertNull(store.read(), "the renewal wrote the forgotten guest back")
+        assertTrue(answered.isFailure, "the request went through as the guest signed out")
+        assertEquals(emptyList(), router.requests.filter { it.header("Authorization") == "Bearer new" }.map { it.path })
+        keyed.close()
+    }
+
+    @Test
+    fun `signing out while a guest is renewed keeps the renewal but not the request`() = runBlocking {
+        val store = FileGuestStore(File(Files.createTempDirectory("guest").toFile(), "guest.json"))
+        store.write("""{"id":"guest-1","token":"old","expires_at":"2999-01-01T00:00:00Z","refresh_secret":"s1"}""")
+        router.answer = {
+            when {
+                it.method == "POST" -> {
+                    Thread.sleep(300)
+                    Reply(201, """{"id":"guest-1","token":"new","expires_at":"2999-01-01T00:00:00Z","refresh_secret":"s2"}""")
+                }
+                it.header("Authorization") == "Bearer old" -> Reply(401, envelope("authentication", "unauthenticated", "expired"))
+                else -> Reply(200, sessionJson())
+            }
+        }
+        val keyed = StreamAgents(url = router.url, apiKey = "key")
+        keyed.setUser(keyed.guestUser(store = store))
+
+        val request = async(Dispatchers.IO) { runCatching { keyed.sessions.get("s1") } }
+        Thread.sleep(150)
+        keyed.backend.clearUser()
+        val answered = request.await()
+
+        assertEquals("s2", Json.parseToJsonElement(store.read()!!).jsonObject["refresh_secret"]?.jsonPrimitive?.content)
+        assertTrue(answered.isFailure, "the request went through as the guest signed out")
+        keyed.close()
+    }
+
+    @Test
+    fun `a renewal answered with somebody new is not acted on`() = runTest {
+        val store = FileGuestStore(File(Files.createTempDirectory("guest").toFile(), "guest.json"))
+        store.write("""{"id":"guest-1","token":"old","expires_at":"2999-01-01T00:00:00Z","refresh_secret":"spent"}""")
+        router.answer = {
+            if (it.method == "POST") Reply(201, """{"id":"guest-2","token":"other","refresh_secret":"s9"}""")
+            else Reply(401, envelope("authentication", "unauthenticated", "expired"))
+        }
+        val keyed = StreamAgents(url = router.url, apiKey = "key")
+        keyed.setUser(keyed.guestUser(store = store))
+
+        val refused = assertFailsWith<AgentsException.Configuration> { keyed.sessions.get("s1") }
+
+        assertTrue("guest-2" in refused.message.orEmpty() && "setUser" in refused.message.orEmpty(), refused.message)
+        assertEquals("guest-1", keyed.backend.user?.id)
+        keyed.close()
     }
 
     @Test

@@ -68,7 +68,11 @@ public class StreamAgents(public val backend: Backend) : AutoCloseable {
     /** Says who this device is acting for, with a token that will not be refreshed. See [Backend.setUser]. */
     public fun setUser(user: User, token: String): Unit = backend.setUser(user, token)
 
-    /** Acts as this guest from here on. */
+    /**
+     * Acts as this guest from here on. A guest from [guestUser] with a store is renewed through
+     * that store once the router refuses their token, which lasts a day, so an app left running
+     * carries on as them.
+     */
     public fun setUser(guest: Guest): Unit = backend.setUser(guest)
 
     /** Forgets the user, which is what signing out is. See [Backend.clearUser]. */

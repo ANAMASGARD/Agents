@@ -6,7 +6,9 @@ import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.http.URLBuilder
 import io.ktor.http.URLProtocol
 import io.ktor.http.appendPathSegments
+import io.getstream.agents.android.core.generated.GuestUser as GuestSchema
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -130,6 +132,15 @@ public class Backend(
     @Volatile internal var onToolError: ((call: AgentEvent.ToolCall, error: Throwable) -> String)? = null
     @Volatile private var identity: Identity? = null
     @Volatile private var cached: String? = null
+    /** Held while [cached] is compared and dropped, so a token fetched meanwhile is not. */
+    private val tokenHeld = Any()
+    /** The store each guest handed out here came from, by guest id, so their token can be renewed through it. */
+    private val guestStores = ConcurrentHashMap<String, GuestStore>()
+    /**
+     * Each guest renewal by the refresh secret it spends. Kept once it succeeded: a caller that read
+     * the secret before the store was written gets what it was spent on rather than spending it again.
+     */
+    private val renewals = ConcurrentHashMap<String, Deferred<GuestSchema>>()
 
     /** Opens shared clients outside any one caller, so a session going away does not cancel another's. */
     private val opening = CoroutineScope(SupervisorJob())
@@ -170,20 +181,27 @@ public class Backend(
         setUser(user, TokenProvider { token })
     }
 
-    /** Acts as a guest from here on. */
+    /**
+     * Acts as a guest from here on. A guest from [StreamAgents.guestUser] with a store is renewed
+     * through that store once the router refuses their token, which expires a day after it was
+     * minted; one from anywhere else keeps the token it came with.
+     */
     public fun setUser(guest: Guest) {
-        setUser(User(guest.id, guest.name), guest.token)
+        setUser(User(guest.id, guest.name), tokenFor(guest))
     }
 
     /**
      * Forgets the user, which is what signing out is, and disconnects the Stream Chat and Video
-     * clients built for them. The ones the app gave with `use` stay connected.
+     * clients built for them. The ones the app gave with `use` stay connected. A guest set again
+     * afterwards keeps the token they came with: they are renewed through a store only once
+     * [StreamAgents.guestUser] hands them out of it again.
      */
     public fun clearUser() {
         synchronized(built) {
             letGo()
             identity = null
             cached = null
+            guestStores.clear()
         }
     }
 
@@ -203,6 +221,24 @@ public class Backend(
         }
         val token = token(who, stale = if (refresh) cached ?: "" else null)
         return StreamCredentials(apiKey, who.user, token)
+    }
+
+    /**
+     * A fresh token for a Stream Chat or Video client whose token expired, or the empty string
+     * when none can be had, such as offline or with the app's provider throwing. Both take a
+     * provider that never throws, and read an empty token as none: the request that needed it
+     * fails, rather than the exception reaching the thread that asked, which can be one of
+     * OkHttp's.
+     */
+    internal suspend fun refreshedStreamToken(): String = try {
+        streamCredentials(refresh = true).token
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        // Nothing reaches the app through Stream's own clients, so why is written where it shows,
+        // logcat: such as a guest renewed into somebody new, whom setUser has to be given.
+        System.err.println("a token for Stream Chat or Video could not be had, so it is empty: $e")
+        ""
     }
 
     /** Records a Stream client the app owns, so it is used rather than another being built. */
@@ -338,18 +374,81 @@ public class Backend(
     }
 
     /**
-     * Whether this device holds the app's key and nobody to act for yet, which is how a guest is
-     * asked for before there is one: `Stream-Auth-Type: anonymous` and no token.
+     * Whether this device holds the app's key and nobody to act for yet, or acts for a guest it
+     * has a store for, which is how a guest is asked for: `Stream-Auth-Type: anonymous` and no
+     * token. A guest's own token is not sent, since renewing it is what the request is for once
+     * it has expired, and the refresh secret is the proof.
      */
     internal val anonymous: Boolean
-        get() = customerId.isEmpty() && apiKey.isNotEmpty() && identity == null
+        get() {
+            if (customerId.isNotEmpty() || apiKey.isEmpty()) return false
+            val who = identity ?: return true
+            return guestStores.containsKey(who.user.id)
+        }
+
+    /** Remembers which store a guest handed out here came from. */
+    internal fun rememberGuest(id: String, store: GuestStore) {
+        guestStores[id] = store
+    }
 
     /**
-     * Drops the token held, so the next request asks the provider again. Reports whether
-     * there was a provider to ask, which is whether a retry could go any differently.
+     * Spends a refresh [secret] with [renew], unless it already went to a renewal, which is
+     * answered instead: a secret works once, and spending it again would be answered with somebody
+     * new. One that failed is forgotten, so the secret can be tried again.
      */
-    internal fun expireToken(): Boolean {
-        cached = null
+    internal suspend fun renewing(secret: String, renew: suspend () -> GuestSchema): GuestSchema {
+        val renewal = renewals.computeIfAbsent(secret) { opening.async { renew() } }
+        try {
+            return renewal.await()
+        } catch (e: Exception) {
+            if (renewal.isCompleted) renewals.remove(secret, renewal)
+            throw e
+        }
+    }
+
+    /**
+     * What [setUser] acts as a guest with: the token they came with, and once the router refused
+     * it (the provider is asked again after a 401), the one their store is renewed to.
+     */
+    private fun tokenFor(guest: Guest): TokenProvider {
+        val store = guestStores[guest.id] ?: return TokenProvider { guest.token }
+        // The token handed out last, null until the first is: asked again, it is the one refused.
+        val handed = AtomicReference<String?>(null)
+        return TokenProvider {
+            val refused = handed.get()
+            if (refused == null) {
+                handed.set(guest.token)
+                return@TokenProvider guest.token
+            }
+            val renewed = guest(GuestOptions(), store, refused)
+            // Signed out while it was renewed: the store keeps the renewal, the request does not.
+            if (identity?.user?.id != guest.id) {
+                throw AgentsException.Configuration("guest ${guest.id} was signed out while their token was renewed")
+            }
+            if (renewed.id != guest.id) {
+                throw AgentsException.Configuration(
+                    "guest ${guest.id} could not be renewed, so the router made another, ${renewed.id}, " +
+                        "which the store now holds: pass it to setUser",
+                )
+            }
+            handed.set(renewed.token)
+            renewed.token
+        }
+    }
+
+    /**
+     * Drops the token held if it is [refused], the token a request was refused for, so the next
+     * request asks the provider again; one fetched since is kept, and the retry goes with it. Null
+     * drops whatever is held. Reports whether there was a provider to ask, which is whether a retry
+     * could go any differently.
+     */
+    internal fun expireToken(refused: String? = null): Boolean {
+        val held = refused?.removePrefix("Bearer ")
+        synchronized(tokenHeld) {
+            // A token fetched since the refused one went out is kept: it is what the refused
+            // request is tried again with, and asking again would renew a guest twice.
+            if (held == null || cached == held) cached = null
+        }
         return customerId.isEmpty() && apiKey.isNotEmpty() && identity != null
     }
 
@@ -394,7 +493,9 @@ public class Backend(
         if (stale == null) cached?.let { return it }
         return lock.withLock {
             // Asked once however many requests were waiting for it.
-            cached?.takeIf { it != stale } ?: who.token.token().also { if (identity === who) cached = it }
+            cached?.takeIf { it != stale } ?: who.token.token().also {
+                synchronized(tokenHeld) { if (identity === who) cached = it }
+            }
         }
     }
 
