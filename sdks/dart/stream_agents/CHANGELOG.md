@@ -7,6 +7,8 @@
   `voice.join()` yourself. Render the call's video from `VoiceState.call` with
   `stream_video_flutter`, added to the app's own dependencies.
 - `VoiceState.isJoining` and `isEnded` are removed. A join is under way until `voice.join()`
+  returns; after `leave` or `end`, `join` joins nothing and sets `VoiceState.failure` to a
+  `StateError` saying why.
   returns, and after `leave` or `end` the voice session joins nothing.
 - `sessions.create` opens the session and follows it, as `chat` and `voice` do: it returns an
   `AgentSession` once the socket is open, and answers the device's tools. It returned a `Session`

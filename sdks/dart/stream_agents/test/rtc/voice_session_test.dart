@@ -243,20 +243,85 @@ void main() {
       keyed.close();
     });
 
-    test('joins nothing after hanging up', () async {
+    for (final (how, over) in [
+      ('leaving', (VoiceSession voice) => voice.leave()),
+      ('hanging up', (VoiceSession voice) => voice.end()),
+    ]) {
+      test('a join after $how joins nothing, and says why', () async {
+        final keyed = StreamAgents(
+          url: router.url,
+          customerId: 'acme',
+          apiKey: 'stream-key',
+          userId: 'ada',
+          token: () async => throw const HttpException('backend unavailable'),
+        );
+        final voice = await VoiceSession.attach(keyed, 'voice-1');
+        await over(voice);
+
+        await voice.join();
+
+        expect(
+          voice.state.value.failure,
+          isA<StateError>(),
+          reason: 'a join after $how said nothing',
+        );
+        keyed.close();
+      });
+    }
+
+    test('a join after leaving says why, even while an earlier join is still under way', () async {
+      final asked = Completer<void>();
+      final token = Completer<String>();
       final keyed = StreamAgents(
         url: router.url,
         customerId: 'acme',
         apiKey: 'stream-key',
         userId: 'ada',
-        token: () async => throw const HttpException('backend unavailable'),
+        token: () {
+          asked.complete();
+          return token.future;
+        },
       );
       final voice = await VoiceSession.attach(keyed, 'voice-1');
-      await voice.end();
+      final joining = voice.join();
+      await asked.future;
+      await voice.leave();
 
       await voice.join();
 
+      expect(voice.state.value.failure, isA<StateError>());
+      token.completeError(const HttpException('backend unavailable'));
+      await joining;
+      expect(voice.state.value.failure, isA<StateError>(), reason: 'the earlier join cleared it');
+      keyed.close();
+    });
+
+    test('a second join while one is under way says nothing', () async {
+      final asked = Completer<void>();
+      final token = Completer<String>();
+      final keyed = StreamAgents(
+        url: router.url,
+        customerId: 'acme',
+        apiKey: 'stream-key',
+        userId: 'ada',
+        token: () {
+          asked.complete();
+          return token.future;
+        },
+      );
+      final voice = await VoiceSession.attach(keyed, 'voice-1');
+      final joining = voice.join();
+      await asked.future;
+
+      await voice.join().timeout(
+        const Duration(seconds: 1),
+        onTimeout: () => fail('a second join waited on the first'),
+      );
+
       expect(voice.state.value.failure, isNull);
+      await voice.end();
+      token.completeError(const HttpException('backend unavailable'));
+      await joining;
       keyed.close();
     });
 
