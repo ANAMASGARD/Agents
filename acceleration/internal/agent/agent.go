@@ -560,6 +560,10 @@ type Agent struct {
 	gaveWay string
 	// generating is true while the voice model is still writing the current reply.
 	generating bool
+	// reporting is true from the moment the model finishes a reply until the agent has told
+	// the session about it with a Responded event. Finish waits for it. A session that closes
+	// the agent in that gap never gets the reply, so it records the answered turn as cancelled.
+	reporting bool
 	// composing is true from asking for a line the agent chose to say (compose) until it
 	// is said or dropped.
 	composing bool
@@ -1591,7 +1595,7 @@ func (a *Agent) Finish(ctx context.Context) error {
 	defer ticker.Stop()
 
 	for {
-		if !a.Busy() && !a.speechPending() {
+		if !a.Busy() && !a.speechPending() && !a.reportingReply() {
 			return nil
 		}
 
@@ -1601,6 +1605,13 @@ func (a *Agent) Finish(ctx context.Context) error {
 			return ctx.Err()
 		}
 	}
+}
+
+// reportingReply reports whether a reply the model finished has not been sent as Responded yet.
+func (a *Agent) reportingReply() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.reporting
 }
 
 // Close leaves the call and releases every session. It is safe to call more than once.
@@ -3916,6 +3927,7 @@ func (a *Agent) finish(response llm.Response) {
 	}
 	a.mu.Lock()
 	a.generating = false
+	a.reporting = true
 	currentHarness := a.harness
 	if currentHarness != nil {
 		a.pendingTools += len(calls)
@@ -3985,6 +3997,9 @@ func (a *Agent) finish(response llm.Response) {
 		Text:               said,
 		TimeToFirstTokenMs: response.TimeToFirstTokenMs,
 	})
+	a.mu.Lock()
+	a.reporting = false
+	a.mu.Unlock()
 	// Tools are handed over rather than run here, because this is the goroutine that
 	// speaks and a transfer is several seconds of network the caller would hear as silence.
 	if currentHarness != nil && len(calls) > 0 {
