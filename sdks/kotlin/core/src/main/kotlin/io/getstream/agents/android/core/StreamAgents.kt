@@ -22,6 +22,7 @@ import okhttp3.OkHttpClient
  * every session shares one client of each.
  */
 public class StreamAgents(public val backend: Backend) : AutoCloseable {
+    /** A client on a [Backend] built from these. See [Backend]. */
     public constructor(
         url: String = Backend.DEFAULT_URL,
         customerId: String = "",
@@ -64,10 +65,14 @@ public class StreamAgents(public val backend: Backend) : AutoCloseable {
      */
     public fun setUser(user: User, token: TokenProvider): Unit = backend.setUser(user, token)
 
+    /** Says who this device is acting for, with a token that will not be refreshed. See [Backend.setUser]. */
     public fun setUser(user: User, token: String): Unit = backend.setUser(user, token)
 
     /** Acts as this guest from here on. */
     public fun setUser(guest: Guest): Unit = backend.setUser(guest)
+
+    /** Forgets the user, which is what signing out is. See [Backend.clearUser]. */
+    public fun clearUser(): Unit = backend.clearUser()
 
     /** One agent, by the name its config was synced under. */
     public fun agent(name: String): Agent = Agent(this, name)
