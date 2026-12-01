@@ -89,7 +89,13 @@ public struct Conversation: Sendable, Hashable {
 
     /// The questions typed here that the router has not said it heard yet, by turn id. A
     /// `heard` with the same words is that question coming back, not somebody saying it again.
+    /// One the router answers without hearing it back, as a text session does, is heard by then.
     private var unheard: Set<String> = []
+
+    /// The words of the typed questions heard back whose `responding` has not come yet. On a call
+    /// the router hears a typed question back before it answers it, so that `responding` is not
+    /// another question of the same words being answered unheard.
+    private var echoed: [String] = []
 
     /// The lines the agent said as written (`said`), by turn id, until one of their sounds is
     /// heard: an `interrupted` before then means the caller heard none of it.
@@ -162,6 +168,7 @@ public struct Conversation: Sendable, Hashable {
             // when it is what they said last.
             if let typed = typedAndUnheard(event.text) {
                 unheard.remove(typed)
+                echoed.append(event.text)
             } else {
                 turns.append(
                     Turn(
@@ -177,6 +184,15 @@ public struct Conversation: Sendable, Hashable {
             state = .responding
             // A reply under way says the last thing that went wrong is past.
             reported = nil
+            // The question it answers: one heard back already, or else one typed here that the
+            // router never hears back, which a line said later in the same words is not. A reply
+            // that carries on after its tools names no question.
+            let prompt = event.string("prompt")
+            if let index = echoed.firstIndex(of: prompt) {
+                echoed.remove(at: index)
+            } else if !prompt.isEmpty, let typed = typedAndUnheard(prompt) {
+                unheard.remove(typed)
+            }
             turns.append(Turn(id: event.turnID, speaker: .agent, text: "", at: now))
             resumedAt[event.turnID] = now
 
@@ -321,11 +337,15 @@ public struct Conversation: Sendable, Hashable {
         delegated.isEmpty ? .idle : .working(delegated.map(\.skill))
     }
 
-    /// The last turn, when it is a question typed here, not heard back yet, of these words.
+    /// The oldest question typed here, not heard back yet, that `text` is. Not only the last
+    /// turn: a second question can be typed, or a reply begun, before the first is heard back.
+    /// The router hears back and answers a question as typed, but for a note it adds after a
+    /// blank line, such as what the person did in a card (`uiAction`).
     private func typedAndUnheard(_ text: String) -> String? {
-        guard let last = turns.last, case .participant = last.speaker, unheard.contains(last.id), last.text == text
-        else { return nil }
-        return last.id
+        turns.first { turn in
+            guard case .participant = turn.speaker, unheard.contains(turn.id) else { return false }
+            return text == turn.text || text.hasPrefix(turn.text + "\n\n")
+        }?.id
     }
 
     /// The prompt injection screen refused the reply being written, or could not check it under a
