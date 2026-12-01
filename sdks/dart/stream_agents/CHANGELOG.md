@@ -2,6 +2,8 @@
 
 💥 Breaking
 
+- `AgentImage.detail` is an `ImageDetail` (`auto`, `low`, `high`) rather than a string:
+  `detail: 'high'` is now `detail: ImageDetail.high`.
 - `AgentSession.rewind` is removed: call `session.responses.rewind`.
 - `AgentSession.interim` is removed, with nothing in its place: no session asks for
   `hearing` events while somebody is part way through saying something.
@@ -28,6 +30,9 @@
 
 ✅ Added
 
+- `ToolCall.run` - whether this device is the one to run a tool call; every watcher of a session
+  is sent every call.
+- `ImageDetail` - how closely the model looks at an `AgentImage`: `auto`, `low` or `high`.
 - `agents.attach(sessionId, start: false)` - returns before the socket opens, so a screen can
   show the conversation's channel meanwhile; `session.start()` then opens it.
 - `SessionOptions.watch` - false opens a session with no socket and no tools declared; turns go
