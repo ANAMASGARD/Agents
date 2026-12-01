@@ -161,7 +161,7 @@ final class AgentEvent {
       startedAt: parseRouterDate(_text(fields['started_at'])),
       duration: Duration(
         milliseconds: switch (fields['duration_ms']) {
-          final num ms => ms.toInt(),
+          final num ms when ms.isFinite && ms.abs() <= _longestMilliseconds => ms.toInt(),
           _ => 0,
         },
       ),
@@ -386,3 +386,8 @@ final class ToolCallState {
 }
 
 String _text(Object? value) => value is String ? value : '';
+
+/// About the most milliseconds a [Duration] holds, which counts microseconds in 64 bits.
+///
+/// A double, since a web build has no exact one for the true bound, 9223372036854775.
+const _longestMilliseconds = 9223372036854774.0;
