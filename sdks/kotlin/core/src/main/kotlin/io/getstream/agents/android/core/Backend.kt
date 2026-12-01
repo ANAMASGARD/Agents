@@ -1,5 +1,6 @@
 package io.getstream.agents.android.core
 
+import android.content.Context
 import android.os.Build
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
@@ -139,6 +140,12 @@ public class Backend(
 
     /** The router's base URL, with no trailing slash. */
     public val url: String = url.trimEnd('/')
+
+    /**
+     * The application's context, from [StreamAgents]: what a text session watches the device's
+     * network and the app's state with. Null when none was given, and then nothing is watched.
+     */
+    @Volatile internal var appContext: Context? = null
 
     /**
      * How long a client built next waits for the last user's to be disconnected: no longer than
