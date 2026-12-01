@@ -11,18 +11,9 @@
  */
 
 export {
-  API_KEY_ENV,
-  API_SECRET_ENV,
-  AUTHENTICATE_ENV,
   Backend,
-  CUSTOMER_ENV,
   DEFAULT_URL,
-  REGION_ENV,
-  URL_ENV,
-  USAGE_CATEGORIES_HEADER,
   VERSION,
-  regionUrl,
-  signToken,
   type BackendOptions,
   type StreamCredentials,
   type StreamUser,
@@ -109,7 +100,6 @@ export {
 } from "./branches.js";
 
 export {
-  GUEST_STORAGE_KEY,
   browserStore,
   claimGuestUser,
   forgetGuest,
@@ -134,13 +124,9 @@ export {
   type RouterErrorType,
 } from "./errors/index.js";
 
-export type { components, operations, paths } from "./generated/api.js";
-
 export {
   Socket,
   flag,
-  nested,
-  number,
   text,
   type Frame,
   type Message,
@@ -151,7 +137,6 @@ export {
   ToolOutput,
   type ToolOutputPart,
   Tools,
-  render,
   type ParameterSchema,
   type StandardIssue,
   type StandardToolSchema,
@@ -166,7 +151,6 @@ export {
 } from "./tools.js";
 
 export { LiveReasoning } from "./reasoning.js";
-export { LiveUI } from "./live-ui.js";
 export {
   compileUIPrompt,
   uiPascalName,
@@ -197,7 +181,6 @@ export {
   Session,
   Voice,
   connectorScopeRequiredOf,
-  eventOf,
   type ConnectorScopeRequired,
   type ForkOptions,
   type Participant,
@@ -211,8 +194,6 @@ export {
 } from "./session.js";
 
 export {
-  DEFAULT_CHARS_PER_MS,
-  SPEECH_GRACE_MS,
   Speech,
   type HeardSpeech,
   type SpeechOptions,
@@ -221,7 +202,6 @@ export {
 
 export {
   Agent,
-  USER_KEY,
   daytona,
   userIdOf,
   type AgentOptions,
@@ -246,7 +226,7 @@ export {
   type User,
 } from "./edge.js";
 
-export { callOf, messageOf, type InboundCall, type InboundImage, type InboundMessage } from "./inbound.js";
+export type { InboundCall, InboundImage, InboundMessage } from "./inbound.js";
 
 export {
   Dispatch,
