@@ -2,6 +2,17 @@
 
 💥 Breaking
 
+- The user is set on the client rather than built into it. `StreamAgents(...)` and `Backend(...)`
+  take no `userId` or `token`: build the client once, then `setUser(StreamUser(id:, name:,
+  image:), token:)` names the user, `setGuest(guest)` acts as a guest and `clearUser()` signs
+  out. `withUser` and `withGuest` are removed. `StreamCredentials.userId` is now `user.id`, and
+  `Backend.userId` is `backend.user?.id`. A request, a chat or a call with no user set, or on a
+  Stream client connected as somebody else, is a `StateError` rather than an `ArgumentError`.
+- The HTTP client is the `Backend`'s: `Backend(httpClient:)` takes it, `StreamAgents(httpClient:)`
+  hands it on, and `StreamAgents.withBackend(backend)` no longer takes one. `close()` closes it
+  when the SDK made it.
+- `GuestUser` is now `Guest`, and `guestUser` takes its name, custom and `fresh` as a
+  `GuestOptions` value: `guestUser(options: GuestOptions(name: 'Ada'), store: store)`.
 - `AgentImage.detail` is an `ImageDetail` (`auto`, `low`, `high`) rather than a string:
   `detail: 'high'` is now `detail: ImageDetail.high`.
 - `AgentSession.rewind` is removed: call `session.responses.rewind`.
@@ -20,6 +31,9 @@
   call's controls over `voice.state` with `setMuted`, `setCameraEnabled` and `end`, and call
   `voice.join()` yourself. Render the call's video from `VoiceState.call` with
   `stream_video_flutter`, added to the app's own dependencies.
+- `AgentsException` has a fifth case, `GuestRenewalException`: a guest's token not renewed for
+  them, because they were signed out or replaced meanwhile, or the router answered with somebody
+  new. A `switch` over every case needs one more.
 - `VoiceState.isJoining` and `isEnded` are removed. A join is under way until `voice.join()`
   returns; after `leave` or `end`, `join` joins nothing and sets `VoiceState.failure` to a
   `StateError` saying why.
@@ -62,8 +76,33 @@
   than throwing; `LiveReasoning` ignores a window at an offset no thinking could reach.
 - The session socket's URL carries `X-Stream-Client`, so the router counts it under the SDK.
 
+🔄 Changed
+
+- `forgetGuest` also clears the user, so signing a guest out is one call, and `Backend.forgetGuest`
+  does the same. A guest from the store set again afterwards keeps the token they came with.
+- `StreamCredentials` and `Guest` never print their token: `toString()` shows who they are and
+  `[redacted]`.
+- `Guest` equality also compares `name`, `custom` and `expiresAt`, not only `id` and `token`.
+- `StreamUser` with an empty id, and `Guest` with an empty id or token, fail an assert where
+  they are made. A stored guest with either empty is unreadable, so a new one is minted.
+- `StreamCredentials` are equal when the key, the user and the token are, so a renewed token is
+  a new credential. They were equal only to themselves.
+- `useChat` and `useVideo` keep the app's client whoever `setUser` names next. A client connected
+  as somebody other than the user set, or still connected once no user is set, is refused by
+  `session.chat()` and `VoiceSession.join()` rather than when it is handed over.
+
 ✅ Added
 
+- `StreamUser` - the user's id, name and image. Stream Chat and Stream Video show the name and
+  picture.
+- `setUser`, `setGuest` and `clearUser` - change who one `StreamAgents` (or `Backend`) acts for
+  while the app runs, such as on sign-in and sign-out. `Backend.user` is who it acts for.
+- `GuestOptions` - a new guest's name and custom data, and `fresh` to mint one whatever is
+  remembered.
+- `Backend(httpClient:)` - the HTTP client the router is asked over; one passed in is the app's
+  and is never closed.
+- `Backend.close()` - closes the HTTP client, if the `Backend` made it.
+- `StreamUser` equality - equal when the id, the name and the image are.
 - `ToolCall.run` - whether this device is the one to run a tool call; every watcher of a session
   is sent every call.
 - `ImageDetail` - how closely the model looks at an `AgentImage`: `auto`, `low` or `high`.
@@ -83,6 +122,21 @@
   while it runs, such as "Comparing 40 flights", otherwise its display title, such as "Checking
   the weather", falling back to the tool's name.
 - `session.toolCallsForTurn(turnId)` - the calls one agent turn made, to show under its message.
+
+🐞 Fixed
+
+- A guest from `guestUser(store:)` kept working only a day: once the router refused their token,
+  every request failed until the app restarted, and asking for the guest again sent the expired
+  token. `setGuest` now renews the token through the store when the router refuses it, a guest
+  from a store asks for guests anonymously with the refresh secret, and two renewals at once
+  spend the secret once.
+- A guest signed out with `forgetGuest`, or replaced by a fresh guest, while their token was
+  being renewed was written back to the store, so the next launch signed them in again. The
+  renewal now leaves the store as it is, and the request or `guestUser` call it was for throws a
+  `GuestRenewalException`, which `VoiceSession.join` reports in `VoiceState.failure`.
+- Once the token expired, the Stream Chat and Video clients the SDK built each renewed it, the
+  second throwing away the token the first had just been handed. The second now takes it, so an
+  expiry costs one renewal (for a guest, one refresh secret) rather than two.
 
 ## 0.7.0
 

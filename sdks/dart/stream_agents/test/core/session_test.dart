@@ -31,7 +31,8 @@ void main() {
 
   group('AgentSession', () {
     test('opens the socket as a device, with decisions off, before it returns', () async {
-      final chat = await agents.withUser('ada').chat();
+      agents.setUser(const StreamUser(id: 'ada'), token: () async => 'token');
+      final chat = await agents.chat();
 
       expect(chat.isConnected, isTrue);
       final upgrade = router.upgrades.single;
@@ -47,7 +48,8 @@ void main() {
     });
 
     test('opens the socket with a key as the proxy reads a device\'s credential', () async {
-      final keyed = StreamAgents(url: router.url, apiKey: 'key', token: () async => 'tok');
+      final keyed = StreamAgents(url: router.url, apiKey: 'key')
+        ..setUser(StreamUser(id: 'ada'), token: () async => 'tok');
       final chat = await keyed.chat();
 
       expect(router.upgrades.single.query, {
@@ -1155,25 +1157,24 @@ void main() {
       /// A session kept nowhere whose reply waits on the person's answer to a refund.
       Future<AgentSession> waitingUnkept() async {
         // The router's session keeps no conversation: sessionJson's conversation_id is empty.
-        final chat = await agents
-            .withUser('ada')
-            .chat(
-              SessionOptions(
-                incognito: true,
-                tools: [
-                  AgentTool(
-                    name: 'issue_refund',
-                    description: 'Refund an order.',
-                    approval: const ToolApproval(
-                      title: 'Refund order A-1042?',
-                      reasonArgument: 'reason',
-                      allowTitle: 'Refund',
-                    ),
-                    run: (arguments) async => 'Refunded',
-                  ),
-                ],
+        agents.setUser(const StreamUser(id: 'ada'), token: () async => 'token');
+        final chat = await agents.chat(
+          SessionOptions(
+            incognito: true,
+            tools: [
+              AgentTool(
+                name: 'issue_refund',
+                description: 'Refund an order.',
+                approval: const ToolApproval(
+                  title: 'Refund order A-1042?',
+                  reasonArgument: 'reason',
+                  allowTitle: 'Refund',
+                ),
+                run: (arguments) async => 'Refunded',
               ),
-            );
+            ],
+          ),
+        );
         final socket = await router.socket();
 
         // The router's order: the reply is answered as waiting on its tools, which then start.
@@ -2392,11 +2393,8 @@ void main() {
 
     test('closing returns although the token provider never answers', () {
       fakeAsync((time) {
-        final hanging = StreamAgents(
-          url: router.url,
-          apiKey: 'key',
-          token: () => Completer<String>().future,
-        );
+        final hanging = StreamAgents(url: router.url, apiKey: 'key')
+          ..setUser(const StreamUser(id: 'ada'), token: () => Completer<String>().future);
         final chat = AgentSession(
           Session(id: 's1', createdAt: DateTime.utc(2026)),
           backend: hanging.backend,
@@ -2414,7 +2412,8 @@ void main() {
     });
 
     test('closing passes on a mistake in the token provider', () async {
-      final keyed = StreamAgents(url: router.url, apiKey: 'key', token: () => throw TypeError());
+      final keyed = StreamAgents(url: router.url, apiKey: 'key')
+        ..setUser(const StreamUser(id: 'ada'), token: () => throw TypeError());
       addTearDown(keyed.close);
       final chat = AgentSession(
         Session(id: 's1', createdAt: DateTime.utc(2026)),
@@ -2451,17 +2450,17 @@ void main() {
       var issuing = 'tok';
       var down = false;
       var refuseNext = false;
-      final keyed = StreamAgents(
-        url: router.url,
-        apiKey: 'key',
-        token: () async {
-          if (down || refuseNext) {
-            refuseNext = false;
-            throw StateError('the token server is unreachable');
-          }
-          return issuing;
-        },
-      );
+      final keyed = StreamAgents(url: router.url, apiKey: 'key')
+        ..setUser(
+          const StreamUser(id: 'ada'),
+          token: () async {
+            if (down || refuseNext) {
+              refuseNext = false;
+              throw StateError('the token server is unreachable');
+            }
+            return issuing;
+          },
+        );
       addTearDown(keyed.close);
       final created = Completer<void>();
       router
@@ -2589,7 +2588,8 @@ void main() {
 
       test('detached while asking for its token opens no socket once it has one', () async {
         final token = Completer<String>();
-        final keyed = StreamAgents(url: router.url, apiKey: 'key', token: () => token.future);
+        final keyed = StreamAgents(url: router.url, apiKey: 'key')
+          ..setUser(StreamUser(id: 'ada'), token: () => token.future);
         addTearDown(keyed.close);
         final held = AgentSession(
           Session(id: 's1', createdAt: DateTime.utc(2026)),
@@ -2634,7 +2634,8 @@ void main() {
       router
         ..answer('POST /v1/agents/sessions/s1/stop', const Answer(204))
         ..refuseSockets = true;
-      final keyed = StreamAgents(url: router.url, apiKey: 'key', token: () async => 'secret-tok');
+      final keyed = StreamAgents(url: router.url, apiKey: 'key')
+        ..setUser(StreamUser(id: 'ada'), token: () async => 'secret-tok');
       addTearDown(keyed.close);
 
       final error = await keyed.chat().then<Object>(

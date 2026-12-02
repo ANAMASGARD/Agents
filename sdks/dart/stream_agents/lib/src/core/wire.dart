@@ -45,6 +45,9 @@ final class HttpWire implements Wire {
   }) async {
     final anonymously = operation == 'createGuestUser' && backend.anonymous;
     final encoded = body == null ? null : jsonEncode(body);
+    // Read before the first attempt, which takes its token for this same user before it
+    // awaits anything: a refusal is sent again only while they are still the one set.
+    final sentFor = backend.user?.id;
     var response = await _attempt(
       method,
       path,
@@ -58,7 +61,7 @@ final class HttpWire implements Wire {
     }
     if (!anonymously &&
         response.statusCode == 401 &&
-        expireBackendToken(backend, response.request!.headers)) {
+        expireBackendToken(backend, response.request!.headers, sentFor: sentFor)) {
       response = await _attempt(
         method,
         path,
@@ -220,7 +223,7 @@ Future<Uint8List> _bodyOf(http.StreamedResponse response, String operation) asyn
 /// in front of it, admits no anonymous callers.
 const _anonymousGuestRefused =
     'this router admits no anonymous callers, so a device cannot mint its own guest: mint it '
-    "on your backend with the server SDK's guestUser and pass it to withGuest";
+    "on your backend with the server SDK's guestUser and pass it to setGuest";
 
 /// The most of a body that is not the router's kept as a message: a proxy's error page can
 /// run to pages, and a message is for a log line.
