@@ -191,6 +191,7 @@ Agent [simulations](https://getstream.io/agents/docs/simulations-and-evals/) and
 
 
 Simulations play scripted callers against your agent so you can catch regressions before you ship.
+
 https://github.com/user-attachments/assets/8b294cc6-e7cf-45c0-a2c9-122d91e131b5
 
 
