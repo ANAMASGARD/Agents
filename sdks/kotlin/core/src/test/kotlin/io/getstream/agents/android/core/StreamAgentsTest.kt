@@ -71,6 +71,69 @@ class VisionAgentsTest {
     }
 
     @Test
+    fun `constructing a client builds no HTTP client until a request needs one`() = runBlocking {
+        StreamAgents(url = router.url, customerId = "acme").use { fresh ->
+            // Read off the backend's own fields: building Ktor's client loads kotlin-reflect, which
+            // must not happen on whatever thread constructs the SDK, such as the main one.
+            fun built(field: String): Boolean =
+                (Backend::class.java.getDeclaredField(field).apply { isAccessible = true }.get(fresh.backend) as Lazy<*>)
+                    .isInitialized()
+            assertFalse(built("client"), "Ktor's client was built by the constructor")
+            assertFalse(built("okHttp\$delegate"), "OkHttp's client was built by the constructor")
+
+            fresh.backend.http()
+            assertTrue(built("client"))
+        }
+    }
+
+    @Test
+    fun `a request after close fails as the client being closed, built or not`() = runBlocking {
+        router.answer = { Reply(200, sessionJson()) }
+        for (builtFirst in listOf(true, false)) {
+            val backend = Backend(router.url, customerId = "acme")
+            if (builtFirst) Sessions(backend).get("s1")
+            backend.close()
+
+            val refused = assertFailsWith<AgentsException.Configuration>("built first: $builtFirst") { Sessions(backend).get("s1") }
+
+            assertEquals("the client is closed", refused.message)
+        }
+        assertEquals(1, router.requests.size, "a request after close reached the router")
+    }
+
+    @Test
+    fun `a client still being built when the backend closes is closed once it is built`() = runBlocking {
+        val backend = Backend(router.url, customerId = "acme")
+        // Kotlin's lazy builds while holding its own monitor: holding it here keeps the client
+        // being built until close() has run.
+        val client = Backend::class.java.getDeclaredField("client").apply { isAccessible = true }.get(backend) as Lazy<*>
+        val asked = java.util.concurrent.CompletableFuture<Result<io.ktor.client.HttpClient>>()
+        synchronized(client) {
+            Thread { asked.complete(runCatching { runBlocking { backend.http() } }) }.start()
+            // Not until(), which suspends: the monitor is held by this thread.
+            val deadline = System.nanoTime() + 5_000_000_000
+            while (!buildWaits(client)) {
+                check(System.nanoTime() < deadline) { "nothing started building the client" }
+                Thread.sleep(10)
+            }
+            backend.close()
+        }
+
+        val refused = asked.get(10, java.util.concurrent.TimeUnit.SECONDS).exceptionOrNull()
+        assertTrue(refused is AgentsException.Configuration, "$refused")
+        assertTrue(client.isInitialized())
+        val built = client.value as io.ktor.client.HttpClient
+        assertFalse(built.coroutineContext[kotlinx.coroutines.Job]!!.isActive, "the client built after close was left open")
+    }
+
+    /** Whether a thread is waiting for [client]'s monitor to build it. */
+    private fun buildWaits(client: Lazy<*>): Boolean = Thread.getAllStackTraces().keys.any { thread ->
+        thread.state == Thread.State.BLOCKED &&
+            java.lang.management.ManagementFactory.getThreadMXBean()
+                .getThreadInfo(thread.id)?.lockName == "${client.javaClass.name}@${Integer.toHexString(System.identityHashCode(client))}"
+    }
+
+    @Test
     fun `a region is the hosted router there`() {
         assertEquals("https://accelerate-us-east4.gcp.stream-io-api.com", Backend.regionUrl("us-east4"))
         assertEquals("https://accelerate-europe-west4.gcp.stream-io-api.com", Backend.regionUrl("europe-west4"))

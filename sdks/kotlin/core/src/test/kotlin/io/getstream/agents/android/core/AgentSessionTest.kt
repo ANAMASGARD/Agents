@@ -1,6 +1,7 @@
 package io.getstream.agents.android.core
 
 import android.content.ContextWrapper
+import android.util.Log
 import io.ktor.websocket.CloseReason
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -1892,6 +1893,66 @@ class AgentSessionTest {
     }
 
     @Test
+    fun `a socket that drops and resumes says so in logcat, without the token or the url`() = runBlocking {
+        val chat = agents.chat()
+        val before = Log.logged.size
+        router.script.send(Script.Send("""{"type":"responding","turn_id":"t1","cursor":"c1"}"""))
+        router.script.send(Script.Close(1012, "the router is restarting"))
+        until { router.handshakes.size == 2 }
+        router.script.send(Script.Send("""{"type":"resumed","cursor":"c2","complete":false}"""))
+        until { Log.logged.drop(before).any { it.message.orEmpty().contains("resumed") } }
+
+        val said = Log.logged.drop(before).filter { it.tag == "StreamAgents" }
+        val id = chat.session.id
+        assertTrue(
+            said.any { it.priority == Log.INFO && it.message == "session $id: socket dropped (1012: the router is restarting)" },
+            "no drop line in $said",
+        )
+        assertTrue(said.any { it.priority == Log.INFO && it.message.orEmpty().startsWith("session $id: reconnect attempt 1 in ") })
+        assertTrue(
+            said.any { it.priority == Log.INFO && it.message == "session $id: resumed, complete=false" },
+            "no resume line in $said",
+        )
+        assertTrue(said.none { "http" in it.message.orEmpty() || "token" in it.message.orEmpty() || "c1" in it.message.orEmpty() })
+        chat.close()
+    }
+
+    @Test
+    fun `a connection lost without a close says only its code in logcat, not the url its error names`() = runBlocking {
+        // OkHttp's message for a connection that ended mid-read names where it was connected to.
+        val lost = "unexpected end of stream on ${router.url}/v1/agents/sessions/s1/events"
+        val client = okhttp3.OkHttpClient.Builder().socketFactory(EndsSaying(lost)).build()
+        StreamAgents(url = router.url, customerId = "acme", okHttpClient = client).use { own ->
+            val chat = own.chat()
+            val before = Log.logged.size
+
+            router.script.send(Script.HangUp)
+            until { router.handshakes.size == 2 && chat.isConnected.value }
+
+            val said = Log.logged.drop(before).filter { it.tag == "StreamAgents" }.map { it.message.orEmpty() }
+            assertTrue("session ${chat.session.id}: socket dropped (1006)" in said, "no drop line in $said")
+            assertTrue(said.none { router.url.substringAfter("://") in it || "unexpected end" in it }, "$said")
+            chat.close()
+        }
+    }
+
+    @Test
+    fun `a socket the router refuses back says it stopped reconnecting in logcat`() = runBlocking {
+        val chat = agents.chat()
+        val before = Log.logged.size
+        router.refuseHandshake = Reply(403, envelope("permission", "forbidden", "not your session"))
+
+        router.script.send(Script.Close(1012, "the router is restarting"))
+        until { chat.failure.value != null }
+
+        val said = Log.logged.drop(before).filter { it.tag == "StreamAgents" && it.priority == Log.WARN }
+        assertEquals(
+            listOf("session ${chat.session.id}: stopped reconnecting, the router refused it (HTTP 403)"),
+            said.map { it.message },
+        )
+    }
+
+    @Test
     fun `a text session's connection lost without a close is opened again`() = runBlocking {
         val chat = agents.chat()
         val stopping = async { chat.awaitStop() }
@@ -1917,12 +1978,12 @@ class AgentSessionTest {
         val reading = launch(start = CoroutineStart.UNDISPATCHED) { chat.events().collect { seen += it.type } }
         router.script.send(Script.Send("""{"type":"responding","turn_id":"t1","cursor":"c1"}"""))
         repeat(3) {
-            router.script.send(healthcheck(100))
+            router.script.send(healthcheck(1_000))
             delay(50)
         }
 
         // Nothing more: no close, as a connection that went away says nothing.
-        until { router.handshakes.size == 2 && chat.isConnected.value }
+        until(seconds = 10) { router.handshakes.size == 2 && chat.isConnected.value }
         assertEquals(listOf("c1"), router.handshakes[1].query["cursor"], "a healthcheck moved the cursor")
         assertEquals(listOf("true"), router.handshakes[1].query["healthcheck"])
         assertEquals(listOf("responding"), seen, "a healthcheck reached events()")
@@ -1932,12 +1993,25 @@ class AgentSessionTest {
     }
 
     @Test
+    fun `a healthcheck interval too short to keep up with is held to a second`() = runBlocking {
+        val chat = agents.chat()
+
+        // Taken as it was, three of these would go by in 3 ms, and the socket would be dropped.
+        router.script.send(healthcheck(1))
+        delay(1_500)
+
+        assertEquals(1, router.handshakes.size, "a healthy socket was dropped for a 1 ms interval")
+        assertTrue(chat.isConnected.value)
+        chat.close()
+    }
+
+    @Test
     fun `a socket whose healthchecks keep coming is kept, however long it carries nothing else`() = runBlocking {
         val chat = agents.chat()
 
-        repeat(12) {
-            router.script.send(healthcheck(150))
-            delay(100)
+        repeat(6) {
+            router.script.send(healthcheck(1_000))
+            delay(700)
         }
 
         assertEquals(1, router.handshakes.size, "a socket the router kept saying was alive was dropped")
@@ -1948,12 +2022,12 @@ class AgentSessionTest {
     @Test
     fun `a socket opened again onto a router that sends no healthchecks is not timed by the last one's`() = runBlocking {
         val chat = agents.chat()
-        router.script.send(healthcheck(100))
+        router.script.send(healthcheck(1_000))
         delay(50)
 
         router.script.send(Script.Close(1012, "the router is restarting"))
         until { router.handshakes.size == 2 && chat.isConnected.value }
-        delay(1_000)
+        delay(3_500)
 
         assertEquals(2, router.handshakes.size, "a quiet socket that never had a healthcheck was dropped")
         assertTrue(chat.isConnected.value)
@@ -2309,6 +2383,42 @@ class AgentSessionTest {
     }
 
     @Test
+    fun `closing a socket the router has gone quiet on stops the session over HTTP as well`() = runBlocking {
+        val chat = agents.chat()
+        router.script.send(healthcheck(1_000))
+        until { router.handshakes.size == 1 }
+        // Past a healthcheck missed with nothing read, short of the three that would drop it.
+        delay(2_000)
+        assertTrue(chat.isConnected.value)
+
+        chat.close()
+
+        assertEquals("""{"type":"close"}""", router.nextSent())
+        assertEquals(
+            listOf("POST /v1/agents/sessions", "POST /v1/agents/sessions/s1/stop"),
+            router.requests.map { "${it.method} ${it.path}" },
+            "a close sent on a socket that may be dead was taken for the session stopping",
+        )
+        assertEquals(Conversation.State.Ended, chat.conversation.value.state)
+    }
+
+    @Test
+    fun `closing a socket whose healthcheck is a little late stops the session over it alone`() = runBlocking {
+        val chat = agents.chat()
+        router.script.send(healthcheck(1_000))
+        // Read once the frame after it is: the interval is known from here on.
+        router.script.send(Script.Send("""{"type":"responding","turn_id":"t1"}"""))
+        until { chat.conversation.value.state == Conversation.State.Responding }
+        // The next healthcheck is due, and a little late: not a missed one.
+        delay(1_100)
+
+        chat.close()
+
+        assertEquals("""{"type":"close"}""", router.nextSent())
+        assertEquals(listOf("POST /v1/agents/sessions"), router.requests.map { "${it.method} ${it.path}" })
+    }
+
+    @Test
     fun `detaching lets go of the session without ending it`() = runBlocking {
         val chat = agents.chat()
 
@@ -2489,3 +2599,40 @@ class AgentSessionTest {
 private fun AgentSession.calls(turn: String): List<AgentEvent.ToolCallState> =
     conversation.value.turns.firstOrNull { it.id == turn && it.isAgent }?.steps.orEmpty()
         .filterIsInstance<TurnStep.ToolCall>().map { it.call }
+
+/**
+ * Sockets whose reads, once the far end has gone, fail saying [message] rather than whatever the
+ * JVM says, as OkHttp's own "unexpected end of stream on <url>" does.
+ */
+private class EndsSaying(private val message: String) : javax.net.SocketFactory() {
+    override fun createSocket(): java.net.Socket = object : java.net.Socket() {
+        override fun getInputStream(): java.io.InputStream {
+            val raw = super.getInputStream()
+            return object : java.io.FilterInputStream(raw) {
+                override fun read(): Int = ended { super.read() }
+
+                override fun read(b: ByteArray, off: Int, len: Int): Int = ended { super.read(b, off, len) }
+            }
+        }
+    }
+
+    private inline fun ended(read: () -> Int): Int {
+        val got = try {
+            read()
+        } catch (_: java.io.IOException) {
+            -1
+        }
+        if (got < 0) throw java.io.IOException(message)
+        return got
+    }
+
+    override fun createSocket(host: String, port: Int): java.net.Socket = throw UnsupportedOperationException()
+
+    override fun createSocket(host: String, port: Int, localHost: java.net.InetAddress, localPort: Int): java.net.Socket =
+        throw UnsupportedOperationException()
+
+    override fun createSocket(host: java.net.InetAddress, port: Int): java.net.Socket = throw UnsupportedOperationException()
+
+    override fun createSocket(address: java.net.InetAddress, port: Int, localAddress: java.net.InetAddress, localPort: Int): java.net.Socket =
+        throw UnsupportedOperationException()
+}

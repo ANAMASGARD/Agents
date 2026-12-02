@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -23,6 +24,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 
@@ -147,19 +149,24 @@ public class Backend(
      */
     @Volatile internal var appContext: Context? = null
 
+    /** The app's OkHttp client, or one built here on first use. */
+    private val okHttp: OkHttpClient by lazy { okHttpClient ?: OkHttpClient() }
+
     /**
      * How long a client built next waits for the last user's to be disconnected: no longer than
      * OkHttp waits to connect and read an answer, since a token fetch or a connect can hang. Zero
      * when both of those wait for good, and so does this.
      */
-    private val letGoLimit: Long
+    private val letGoLimit: Long get() = okHttp.connectTimeoutMillis.toLong() + okHttp.readTimeoutMillis
 
-    internal val http: HttpClient
-
-    init {
-        val client = okHttpClient ?: OkHttpClient()
-        letGoLimit = client.connectTimeoutMillis.toLong() + client.readTimeoutMillis
-        http = HttpClient(OkHttp) {
+    /**
+     * Ktor's client, built on first use rather than here: building it loads Ktor's plugins, which
+     * resolve their types through kotlin-reflect when the app has it, and that took seconds on a
+     * cold start. A caller constructing this on the main thread does none of it.
+     */
+    private val client = lazy {
+        val client = okHttp
+        HttpClient(OkHttp) {
             expectSuccess = false
             install(WebSockets)
             engine {
@@ -167,6 +174,26 @@ public class Backend(
                 webSocketFactory = Handshakes(client)
             }
         }
+    }
+
+    /** Whether [close] was called, after which no request is made and no client is kept. */
+    @Volatile private var closed = false
+
+    /**
+     * Ktor's client, built off the caller's thread the first time it is needed. Once [close] was
+     * called there is none: it fails with [closedClient]. One that [close] found still being built,
+     * and so could not close, is closed here as it is finished, in the same block, so a caller that
+     * went away meanwhile does not leave it open.
+     */
+    internal suspend fun http(): HttpClient {
+        if (closed) throw closedClient()
+        val built = if (client.isInitialized()) {
+            client.value
+        } else {
+            withContext(Dispatchers.IO) { client.value.also { if (closed) it.close() } }
+        }
+        if (closed) throw closedClient()
+        return built
     }
 
     private val lock = Mutex()
@@ -548,8 +575,10 @@ public class Backend(
     }
 
     override fun close() {
+        // Before the client is looked at: one still being built then sees it once it is finished.
+        closed = true
         opening.cancel()
-        http.close()
+        if (client.isInitialized()) client.value.close()
     }
 
     /** The token held, or a fresh one when the one held is [stale]. */
@@ -567,3 +596,6 @@ public class Backend(
 
     private class Built(val opening: Deferred<Any>, val disconnect: suspend (Any) -> Unit)
 }
+
+/** What a request or a socket fails with once the client it would go through is closed. */
+internal fun closedClient(): AgentsException.Configuration = AgentsException.Configuration("the client is closed")
