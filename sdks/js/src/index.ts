@@ -161,25 +161,30 @@ export {
   type UIPortableComponent,
 } from "./ui-catalog.js";
 
-export { ConversationState, type AgentState, type ConversationSnapshot } from "./state.js";
 export {
   RECONNECT_DEFAULTS,
-  SocketConnection,
   type ConnectionState,
   type ReconnectOptions,
   type Resumption,
 } from "./reconnect.js";
-export { ToolCalls, toolCallTitle, type ToolCallState, type ToolCallStatus } from "./tool-calls.js";
+export { toolCallTitle, type ToolCallStatus } from "./tool-calls.js";
 export {
-  Conversation,
   mergeOpenUIStatements,
-  type ConversationRecord,
   type ReasoningStep,
-  type ToolStep,
+  type ToolCallStep,
   type Turn,
   type TurnStep,
   type TurnUI,
 } from "./conversation.js";
+export { isLive } from "./session-state.js";
+export type {
+  AgentFailure,
+  ClientState,
+  DispatchState,
+  SessionActivity,
+  SessionState,
+  ToolCall,
+} from "./state-types.js";
 
 export { CameraFrames, type CameraFrame } from "./frames.js";
 

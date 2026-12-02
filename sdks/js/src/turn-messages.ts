@@ -1,6 +1,6 @@
-import type { ConversationRecord, ReasoningStep, ToolStep, Turn } from "./conversation.js";
-import type { LiveReasoning } from "./reasoning.js";
+import type { ReasoningStep, Turn } from "./conversation.js";
 import type { ToolApprovalRequest } from "./session.js";
+import type { SessionState, ToolCall } from "./state-types.js";
 import { chatKeepsCustom } from "./stream.js";
 
 /**
@@ -12,22 +12,24 @@ import { chatKeepsCustom } from "./stream.js";
  * reply, as the router writes a reply whose tools it waited on: its text, its UI as `ai_ui`,
  * and each round of thinking and each tool call as an `ai_reasoning` or `ai_tool_call` step,
  * `generating` until the agent is done with it. A call waiting in `approvals` asks the
- * session's user, as its step does in a kept conversation. The thinking in full goes to
- * `reasoning`, by the reply and the step, as a kept reply's live updates do.
+ * session's user, as its step does in a kept conversation. The thinking in full is handed
+ * over by the reply and the step, as a kept reply's live updates carry it.
  */
 export class TurnMessages {
   private readonly userId: string;
-  private readonly reasoning: LiveReasoning;
+  private readonly think: (message: { id: string; reasoning: unknown }) => void;
   /** Each message as last made, by its first turn's id, with what it was made of. */
   private made = new Map<string, Made>();
 
-  constructor(userId: string, reasoning: LiveReasoning) {
+  /** `think` takes each round of a reply's thinking, as a kept reply's live update carries it. */
+  constructor(userId: string, think: (message: { id: string; reasoning: unknown }) => void) {
     this.userId = userId;
-    this.reasoning = reasoning;
+    this.think = think;
   }
 
-  /** The messages of `record`, oldest first: the same object for each that didn't change. */
-  messages(record: ConversationRecord): readonly Record<string, unknown>[] {
+  /** The messages of a session's `state`, oldest first: the same object for each that didn't change. */
+  messages(record: Pick<SessionState, "turns" | "toolCalls" | "approvals" | "connection">): readonly Record<string, unknown>[] {
+    const connected = record.connection.kind !== "disconnected";
     const groups: Turn[][] = [];
     for (const turn of record.turns) {
       const last = groups[groups.length - 1];
@@ -41,8 +43,12 @@ export class TurnMessages {
     const made = new Map<string, Made>();
     const messages = groups.map((turns, index) => {
       // Only the latest reply can still be written: one the person asked over is as it was left.
-      const generating = index === groups.length - 1 && record.connected && turns[turns.length - 1]?.done !== true;
+      const generating = index === groups.length - 1 && connected && turns[turns.length - 1]?.done !== true;
       const id = turns[0]!.id;
+      // Each call the reply made, as it is now: a call changes without its turn doing so.
+      const calls = turns
+        .flatMap((turn) => turn.steps ?? [])
+        .flatMap((step) => (step.kind === "tool_call" ? [record.toolCalls.get(step.id)] : []));
       const before = this.made.get(id);
       const same =
         before !== undefined &&
@@ -50,8 +56,19 @@ export class TurnMessages {
         before.generating === generating &&
         before.approvals === record.approvals &&
         before.turns.length === turns.length &&
-        before.turns.every((turn, at) => turn === turns[at]);
-      const one = same ? before : { turns, generating, approvals: record.approvals, custom, message: this.make(turns, generating, record.approvals, custom) };
+        before.turns.every((turn, at) => turn === turns[at]) &&
+        before.calls.length === calls.length &&
+        before.calls.every((call, at) => call === calls[at]);
+      const one = same
+        ? before
+        : {
+            turns,
+            calls,
+            generating,
+            approvals: record.approvals,
+            custom,
+            message: this.make(turns, record.toolCalls, generating, record.approvals, custom),
+          };
       made.set(id, one);
       return one.message;
     });
@@ -61,6 +78,7 @@ export class TurnMessages {
 
   private make(
     turns: readonly Turn[],
+    toolCalls: SessionState["toolCalls"],
     generating: boolean,
     approvals: readonly ToolApprovalRequest[],
     custom: boolean,
@@ -75,10 +93,13 @@ export class TurnMessages {
       if (step.kind === "reasoning") {
         // Numbered across the reply, which a tool's result carries on in a turn of its own.
         const id = `r${++rounds}`;
-        this.reasoning.read({ id: first.id, reasoning: { id, offset: 0, text: step.text } });
+        this.think({ id: first.id, reasoning: { id, offset: 0, text: step.text } });
         steps.push(reasoningStep(id, step));
       } else {
-        steps.push(toolStep(step, approvals.find((request) => request.id === step.id), this.userId));
+        const call = toolCalls.get(step.id);
+        if (call) {
+          steps.push(toolStep(call, approvals.find((request) => request.id === step.id), this.userId));
+        }
       }
     }
     const ui = turns.findLast((turn) => turn.ui)?.ui;
@@ -107,6 +128,7 @@ export class TurnMessages {
 
 interface Made {
   readonly turns: readonly Turn[];
+  readonly calls: readonly (ToolCall | undefined)[];
   readonly generating: boolean;
   readonly approvals: readonly ToolApprovalRequest[];
   readonly custom: boolean;
@@ -142,20 +164,30 @@ function reasoningStep(id: string, step: ReasoningStep): Record<string, unknown>
   };
 }
 
+/** A call's status as a kept reply's step says it. */
+const STEP_STATUS: Record<ToolCall["status"], string> = {
+  in_progress: "running",
+  waiting: "running",
+  success: "completed",
+  failed: "failed",
+  cancelled: "cancelled",
+};
+
 function toolStep(
-  step: ToolStep,
+  call: ToolCall,
   waiting: ToolApprovalRequest | undefined,
   userId: string,
 ): Record<string, unknown> {
-  const asking = waiting !== undefined && step.status === "running";
+  const status = STEP_STATUS[call.status] ?? "running";
+  const asking = waiting !== undefined && status === "running";
   const { approval } = waiting ?? {};
   return {
     type: "ai_tool_call",
-    id: step.id,
-    name: step.name,
-    status: asking ? "awaiting_approval" : step.status,
-    ...(step.summary ? { summary: step.summary } : {}),
-    ...(step.durationMs !== undefined ? { duration_ms: step.durationMs } : {}),
+    id: call.tool_call_id,
+    name: call.tool,
+    status: asking ? "awaiting_approval" : status,
+    ...(call.summary ? { summary: call.summary } : {}),
+    ...(status === "running" ? {} : { duration_ms: call.duration_ms }),
     ...(asking && approval
       ? {
           target_user_id: userId,
