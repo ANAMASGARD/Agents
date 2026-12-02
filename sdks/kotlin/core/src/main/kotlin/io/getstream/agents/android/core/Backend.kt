@@ -13,6 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -119,14 +120,14 @@ public class Backend(
          * which separates the fields.
          */
         internal fun client(os: String, apiLevel: Int, deviceModel: String): String =
-            "stream-agents-kotlin-v" + BuildConfig.SDK_VERSION +
+            "stream-agents-kotlin-v" + SDK_VERSION +
                 "|os=" + field(os) + "|api_version=" + apiLevel + "|device_model=" + field(deviceModel)
 
         private fun field(raw: String): String =
             raw.map { if (it in ' '..'~' && it != '|') it else '_' }.joinToString("").trim().ifEmpty { "unknown" }
 
         /** This SDK and its release, for the router's request log, in place of OkHttp's own. */
-        internal const val USER_AGENT: String = "stream-agents-kotlin/" + BuildConfig.SDK_VERSION
+        internal const val USER_AGENT: String = "stream-agents-kotlin/" + SDK_VERSION
 
         /**
          * Stream's hosted router held to one [region], such as us-east4: requests to it are
@@ -223,6 +224,13 @@ public class Backend(
      */
     private var leaving: Job? = null
 
+    /**
+     * The sessions following a conversation for the user set now, which a change of user lets
+     * go of. A session joins as it starts and leaves once it stops following, so none is held
+     * here past that.
+     */
+    private val live = ConcurrentHashMap.newKeySet<AgentSession>()
+
     /** Who this is acting for, or null until [setUser]. */
     public val user: User? get() = identity?.user
 
@@ -233,16 +241,23 @@ public class Backend(
      * names the end user; behind a verifying deployment the token is the whole of it.
      *
      * Another user than the one set disconnects the Stream Chat and Video clients built for the
-     * last one, which would go on receiving what was theirs; the same user with a new token
-     * keeps them.
+     * last one, which would go on receiving what was theirs, and detaches every session still
+     * following a conversation for them, as [AgentSession.detach] does: its socket closes, its
+     * [AgentSession.conversation] stops changing and its tools stop answering, while the
+     * conversation stays on the router. The first user set does the same to a session opened
+     * before any was, which would otherwise go on as nobody. The same user with a new token keeps
+     * all of it.
      */
     public fun setUser(user: User, token: TokenProvider) {
         if (user.id.isEmpty()) throw AgentsException.Configuration("a user needs an id")
-        synchronized(built) {
-            if (identity?.user?.id != user.id) letGo()
+        val left = synchronized(built) {
+            val changed = identity?.user?.id != user.id
+            if (changed) letGo()
             identity = Identity(user, token)
             cached = null
+            changed
         }
+        if (left) detachAll()
     }
 
     /** Says who this device is acting for, with a token that will not be refreshed. */
@@ -261,9 +276,12 @@ public class Backend(
 
     /**
      * Forgets the user, which is what signing out is, and disconnects the Stream Chat and Video
-     * clients built for them. The ones the app gave with `use` stay connected. A guest set again
-     * afterwards keeps the token they came with: they are renewed through a store only once
-     * [StreamAgents.guestUser] hands them out of it again.
+     * clients built for them. The ones the app gave with `use` stay connected. Every session still
+     * following a conversation for them is detached, as [AgentSession.detach] does: its socket
+     * closes, its [AgentSession.conversation] stops changing and its tools stop answering, while
+     * the conversation stays on the router. A guest set again afterwards keeps the token they
+     * came with: they are renewed through a store only once [StreamAgents.guestUser] hands them
+     * out of it again.
      */
     public fun clearUser() {
         synchronized(built) {
@@ -272,6 +290,28 @@ public class Backend(
             cached = null
             guestStores.clear()
         }
+        detachAll()
+    }
+
+    /** Counts [session] as following a conversation for the user set now, until it [left]. */
+    internal fun following(session: AgentSession) {
+        live += session
+    }
+
+    /** [session] stopped following its conversation. */
+    internal fun left(session: AgentSession) {
+        live -= session
+    }
+
+    /**
+     * Detaches every session following a conversation for the user who was set, so nothing more
+     * of theirs is shown or answered here. Each lets go of its socket, its scope and its tools
+     * before this returns, and the close frame goes out in the background.
+     */
+    private fun detachAll() {
+        val sessions = live.toList()
+        live.removeAll(sessions.toSet())
+        for (session in sessions) opening.launch(start = CoroutineStart.UNDISPATCHED) { session.detach() }
     }
 
     /**
@@ -498,6 +538,10 @@ public class Backend(
      */
     private fun tokenFor(guest: Guest): TokenProvider {
         val store = guestStores[guest.id] ?: return TokenProvider { guest.token }
+        // Decided now, for a guest with a store, rather than from whoever is set when the token
+        // is renewed: this is asked holding the token lock, and a user set meanwhile would make
+        // the renewal ask for that user's token, waiting on the lock it holds, for good.
+        val anonymously = customerId.isEmpty() && apiKey.isNotEmpty()
         // The token handed out last, null until the first is: asked again, it is the one refused.
         val handed = AtomicReference<String?>(null)
         return TokenProvider {
@@ -506,7 +550,7 @@ public class Backend(
                 handed.set(guest.token)
                 return@TokenProvider guest.token
             }
-            val renewed = guest(GuestOptions(), store, refused)
+            val renewed = guest(GuestOptions(), store, refused, anonymously)
             // Signed out while it was renewed: the store keeps the renewal, the request does not.
             if (identity?.user?.id != guest.id) {
                 throw AgentsException.Configuration("guest ${guest.id} was signed out while their token was renewed")

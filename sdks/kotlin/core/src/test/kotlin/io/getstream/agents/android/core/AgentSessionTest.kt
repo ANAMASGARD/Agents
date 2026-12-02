@@ -124,7 +124,7 @@ class AgentSessionTest {
         assertEquals("acme", handshake.header("X-Customer-Id"))
         assertEquals("jlahey", handshake.header("X-Stream-User-Id"))
         assertEquals(Backend.CLIENT, handshake.header("X-Stream-Client"))
-        assertEquals("stream-agents-kotlin/${BuildConfig.SDK_VERSION}", handshake.header("User-Agent"))
+        assertEquals("stream-agents-kotlin/${SDK_VERSION}", handshake.header("User-Agent"))
         assertEquals(
             mapOf("decisions" to listOf("false"), "resumable" to listOf("true"), "healthcheck" to listOf("true")),
             handshake.query,
@@ -221,6 +221,19 @@ class AgentSessionTest {
             chat.close()
             backend.close()
         }
+    }
+
+    @Test
+    fun `a session started on a closed client fails at once`() = runBlocking {
+        val session = agents.sessions.get("s1")
+        val backend = Backend(router.url, customerId = "acme")
+        backend.http()
+        backend.close()
+        val chat = AgentSession(backend, session, emptyList())
+
+        withTimeout(5.seconds) { assertFailsWith<AgentsException.Configuration> { chat.start() } }
+
+        assertFalse(chat.isConnected.value)
     }
 
     @Test
@@ -1744,6 +1757,29 @@ class AgentSessionTest {
     }
 
     @Test
+    fun `a start cancelled during the handshake closes the socket once it opens, and nothing on it is read`() = runBlocking {
+        val upgrade = CompletableDeferred<Unit>()
+        router.holdHandshake = upgrade
+        val chat = AgentSession(agents.backend, agents.sessions.get("s1"), emptyList())
+        val seen = CopyOnWriteArrayList<AgentEvent>()
+        val reading = launch(start = CoroutineStart.UNDISPATCHED) { chat.events().collect { seen += it } }
+        val starting = launch { chat.start() }
+        until { router.handshakes.isNotEmpty() }
+
+        starting.cancelAndJoin()
+        router.script.send(Script.Send("""{"type":"responding","turn_id":"t1","prompt":"Still there?"}"""))
+        upgrade.complete(Unit)
+
+        // Ktor opens the socket on the client's scope, so cancelling the caller alone left it open.
+        until { router.socketsClosed.isNotEmpty() }
+        assertEquals(CloseReason.Codes.GOING_AWAY.code, router.socketsClosed.single()?.code)
+        assertTrue(seen.isEmpty(), "a socket nobody started reached the events: $seen")
+        assertFalse(chat.isConnected.value)
+        reading.cancel()
+        chat.close()
+    }
+
+    @Test
     fun `a session whose opening is cancelled while its socket connects is stopped, not left running`() = runBlocking {
         router.holdHandshake = CompletableDeferred()
         val opening = launch { agents.voice() }
@@ -2481,6 +2517,55 @@ class AgentSessionTest {
         until { router.socketsClosed.isNotEmpty() }
         assertTrue(router.sent.tryReceive().isFailure)
         assertTrue(router.requests.none { it.path.endsWith("/stop") })
+    }
+
+    @Test
+    fun `signing out detaches a live session, closing its socket and stopping its conversation and tools`() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        val slow = AgentTool("slow", "Takes a while.") {
+            started.complete(Unit)
+            finish.await()
+            "done"
+        }
+        agents.setUser(User("john"), "t1")
+        val chat = agents.chat(SessionOptions(tools = listOf(slow)))
+        router.script.send(Script.Send("""{"type":"responding","turn_id":"t1","prompt":"What are your hours?"}"""))
+        router.script.send(Script.Send("""{"type":"tool_call","id":"c1","name":"slow","arguments":"{}","request_id":"r1","turn_id":"t1"}"""))
+        started.await()
+        val before = chat.conversation.value
+
+        agents.clearUser()
+
+        // Before the fix the socket stayed open and kept streaming the last user's conversation.
+        until { router.socketsClosed.isNotEmpty() }
+        assertFalse(chat.isConnected.value)
+        finish.complete(Unit)
+        delay(300)
+        assertTrue(router.sent.tryReceive().isFailure, "a tool answered for the user who signed out")
+        assertEquals(before.state, chat.conversation.value.state, "detached, the conversation is not ended")
+        assertEquals(before.turns, chat.conversation.value.turns)
+        assertTrue(router.requests.none { it.path.endsWith("/stop") }, "the conversation stays on the router")
+    }
+
+    @Test
+    fun `setting another user detaches a live session, and the same user with a new token keeps it`() = runBlocking {
+        val lookup = AgentTool("lookup_order", "Look up an order.") { "Order A-1042." }
+        agents.setUser(User("john"), "t1")
+        val chat = agents.chat(SessionOptions(tools = listOf(lookup)))
+
+        agents.setUser(User("john"), "t2")
+
+        router.script.send(Script.Send("""{"type":"tool_call","id":"c1","name":"lookup_order","arguments":"{}","request_id":"r1","turn_id":"t1"}"""))
+        assertEquals(JsonPrimitive("Order A-1042."), Json.parseToJsonElement(router.nextSent()).jsonObject["output"])
+        assertTrue(chat.isConnected.value, "a new token for the same user let the session go")
+        assertTrue(router.socketsClosed.isEmpty())
+
+        agents.setUser(User("jane"), "t3")
+
+        until { router.socketsClosed.isNotEmpty() }
+        assertFalse(chat.isConnected.value)
+        chat.close()
     }
 
     @Test
