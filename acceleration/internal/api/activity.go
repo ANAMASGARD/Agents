@@ -178,6 +178,13 @@ func noteRefusal(w http.ResponseWriter, code string) {
 	}
 }
 
+// noteReason notes the reason a refusal is logged with (APIError.Because), as noteRefusal notes its code.
+func noteReason(w http.ResponseWriter, reason apierr.LoggedReason) {
+	if logged, ok := w.(*loggedResponse); ok {
+		logged.reason = reason
+	}
+}
+
 // noteAnswered notes the code of a failure answered outside the error envelope, in the shape a
 // vendor or a library writes it: the code its status's type has when nothing names it better
 // (statusError), which is what the envelope would have said.
@@ -196,6 +203,7 @@ func noteRefusals(ctx huma.Context, _ string, body any) (any, error) {
 	}
 	if w, ok := ctx.BodyWriter().(http.ResponseWriter); ok {
 		noteRefusal(w, failure.Code)
+		noteReason(w, failure.Reason())
 	}
 	return body, nil
 }

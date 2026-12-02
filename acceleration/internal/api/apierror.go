@@ -162,6 +162,7 @@ func statusError(status int, message string) APIError { return apierr.StatusErro
 // operation answers with.
 func writeError(w http.ResponseWriter, failure APIError) {
 	noteRefusal(w, failure.Code)
+	noteReason(w, failure.Reason())
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(failure.Status())
 	_ = json.NewEncoder(w).Encode(failure)
@@ -172,6 +173,7 @@ func writeError(w http.ResponseWriter, failure APIError) {
 func writeOperationError(ctx huma.Context, failure APIError) {
 	if w, ok := ctx.BodyWriter().(http.ResponseWriter); ok {
 		noteRefusal(w, failure.Code)
+		noteReason(w, failure.Reason())
 	}
 	ctx.SetHeader("Content-Type", "application/json")
 	ctx.SetStatus(failure.Status())

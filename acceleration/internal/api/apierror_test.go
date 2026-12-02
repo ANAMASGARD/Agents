@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"testing"
 
+	"github.com/danielgtaylor/huma/v2/humatest"
 	"github.com/stretchr/testify/require"
 
+	"github.com/GetStream/Vision-Agents/acceleration/internal/api/apierr"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/policy"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/scheduling"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/stack"
@@ -192,5 +195,26 @@ func TestEveryMoneyCodeAScheduledRunCanCarryIsNamedInItsErrorDoc(t *testing.T) {
 		policy.ErrSpendCheckUnavailable,
 	} {
 		require.Contains(t, listed, policy.Code(refusal))
+	}
+}
+
+// Defect: a refusal answered by hand noted its message for the access line, or nothing, where
+// the message can quote what a caller or a provider sent.
+func TestARefusalAnsweredByHandIsNotedByItsReasonNotItsMessage(t *testing.T) {
+	refused := invalidRequest("the provider said: hunter2").Because("a fixed reason")
+	for name, answer := range map[string]func(*loggedResponse){
+		"writeError": func(w *loggedResponse) { writeError(w, refused) },
+		"writeOperationError": func(w *loggedResponse) {
+			writeOperationError(humatest.NewContext(nil, httptest.NewRequest(http.MethodGet, "/", nil), w), refused)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			noted := &loggedResponse{ResponseWriter: httptest.NewRecorder()}
+
+			answer(noted)
+
+			require.Equal(t, apierr.LoggedReason("a fixed reason"), noted.reason)
+			require.Equal(t, refused.Code, noted.refusal)
+		})
 	}
 }
