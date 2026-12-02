@@ -37,6 +37,17 @@
 - `VoiceState.isJoining` and `isEnded` are removed. A join is under way until `voice.join()`
   returns; after `leave` or `end`, `join` joins nothing and sets `VoiceState.failure` to a
   `StateError` saying why.
+- `VoiceSession.setMuted` before the call is joined is kept, and `join` turns the microphone on
+  only if not muted. It was dropped before, and `join` always turned the microphone on.
+- `VoiceSession.setMuted` while the call is being joined reaches the call as soon as it is joined.
+  It was dropped before.
+- A `VoiceSession` whose session ends while the call is joined, closed from another screen or
+  ended by the router, leaves the call, and `VoiceState.failure` is a `StateError` saying so.
+- `VoiceSession.join` once its session has ended joins nothing, and sets `VoiceState.failure` to
+  a `StateError` saying so. It joined the call before.
+- A `VoiceSession` whose session socket dropped while the call is joined keeps the call, since
+  the agent may still be on it, and `VoiceState.failure` is the session's failure. A join, mute
+  or camera change that works keeps it.
 - `sessions.create` opens the session and follows it, as `chat` and `voice` do: it returns an
   `AgentSession` once the socket is open, and answers the device's tools. It returned a `Session`
   row before; read that as `session.session`. `chat` and `voice` are now `sessions.create` with
