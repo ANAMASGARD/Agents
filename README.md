@@ -154,7 +154,7 @@ asyncio.run(client.run_dispatch())
 Stream's [ask AI](https://getstream.io/) feature runs on this framework. It uses knowledge, skills, connectors and sandbox.
 The sandbox allows it to answer questions about the SDKs code. It replaces Inkeep and Zendesk for us:
 
-
+https://github.com/user-attachments/assets/c931c5ff-f7fc-4f72-8b18-89f181ddb08a
 
 [Nora is our moderation support agent](https://getstream.io/moderation/). Simple LLM, decision models and traditional classifier models spot abuse.
 Nora then reviews the context of a user's profile, past abuse etc to make a moderation decision.
