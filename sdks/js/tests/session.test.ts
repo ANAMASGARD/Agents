@@ -20,6 +20,7 @@ import {
   type ToolCallContext,
   isLive,
 } from "../src/index.js";
+import { Responses } from "../src/responses.js";
 import { Folded } from "./folded.js";
 import { TestRouter, type Connection } from "./router.js";
 import { registerChat, registerVideo, type VideoConstructor } from "../src/stream.js";
@@ -801,7 +802,7 @@ describe("Session", () => {
   });
 
   it("shows the same words heard again, from the same person or another, since only a typed question waits for its echo", () => {
-    const conversation = new Folded(true);
+    const conversation = new Folded(true, { call_id: "agent:s1" });
     const john = { id: "p1", user_id: "john", name: "John" };
     const jane = { id: "p2", user_id: "jane", name: "Jane" };
 
@@ -830,7 +831,8 @@ describe("Session", () => {
     const john = { id: "p1", user_id: "john", name: "John" };
 
     conversation.said("Yes", 1);
-    conversation.observe({ type: "responding", turn_id: "t1" }, 2);
+    // The router names the question a reply answers, as it does for every `responding`.
+    conversation.observe({ type: "responding", turn_id: "t1", prompt: "Yes" }, 2);
     conversation.observe({ type: "responded", turn_id: "t1", text: "Booked." }, 3);
     conversation.observe({ type: "heard", text: "Yes", participant: john }, 4);
 
@@ -1073,6 +1075,8 @@ describe("Session", () => {
       authorizationId: "auth_1",
       launchUrl: "http://localhost:8080/v1/agents/connectors/oauth/launch/auth_1",
       handoffToken: "hand",
+      // A native app's sheet hands the launch page its token in the fragment, which no server sees.
+      authorizationUrl: "http://localhost:8080/v1/agents/connectors/oauth/launch/auth_1#handoff_token=hand",
       expiresAt: new Date("2026-11-02T10:00:00Z"),
     });
     assert.equal(connectorScopeRequiredOf({ ...event, kind: "heard" }), undefined);
@@ -2592,6 +2596,115 @@ describe("Session", () => {
 
     assert.deepEqual(session.state.getLatestValue().turns, [], "a question that never reached the agent");
     await session.close();
+  });
+
+  it("keeps a typed question that may have started a turn, since its reply may still come", async () => {
+    const [session] = await opened();
+    router.serve("POST", "/v1/agents/sessions/sess_1/responses", { status: 500, body: { error: { message: "boom" } } });
+    await assert.rejects(session.responses.create("Plan a weekend in Lisbon"));
+    // A connection lost before the answer carried the question all the same.
+    router.serve("POST", "/v1/agents/sessions/sess_1/responses", { drop: true });
+    await assert.rejects(session.responses.create("And in Porto?"));
+
+    assert.deepEqual(
+      session.state.getLatestValue().turns.map((turn) => turn.text),
+      ["Plan a weekend in Lisbon", "And in Porto?"],
+    );
+    await session.close();
+  });
+
+  it("takes a typed question back out when the app could not give the token it needed, which the router never acted on", async () => {
+    let asked = 0;
+    const page = new Client({ url: router.url, apiKey: "vak_live_x" });
+    await page.setUser("john", async () => {
+      asked += 1;
+      if (asked > 1) {
+        throw new Error("the app's backend is down");
+      }
+      return "token-1";
+    });
+    const opening = Session.open(page, {});
+    await router.socket();
+    const session = await opening;
+    router.serve("POST", "/v1/agents/sessions/sess_1/responses", { status: 401, body: { error: { message: "token expired" } } });
+
+    await assert.rejects(session.responses.create("Plan a weekend in Lisbon"), /backend is down/);
+
+    assert.deepEqual(session.state.getLatestValue().turns, []);
+    await session.close();
+  });
+
+  it("takes a typed question back out when the connection never opened", async () => {
+    const gone = await TestRouter.start();
+    const url = gone.url;
+    await gone.stop();
+    const shown: string[] = [];
+    const responses = new Responses(new Client({ url, customerId: "local", maxRetries: 0 }), "sess_1", (text) => {
+      shown.push(text);
+      return () => shown.splice(shown.indexOf(text), 1);
+    });
+
+    await assert.rejects(responses.create("Plan a weekend in Lisbon"), RouterError);
+
+    assert.deepEqual(shown, []);
+  });
+
+  /** Runs `body` with the browser saying it is online or not, as `online()` answers each time it is read. */
+  async function withOnLine<T>(online: () => boolean, body: () => Promise<T>): Promise<T> {
+    const navigator = (globalThis as { navigator: object }).navigator;
+    Object.defineProperty(navigator, "onLine", { configurable: true, get: online });
+    try {
+      return await body();
+    } finally {
+      delete (navigator as { onLine?: boolean }).onLine;
+    }
+  }
+
+  /** A `Responses` that shows what it asks in `shown`, as a session's transcript does. */
+  function showing(url: string): { responses: Responses; shown: string[] } {
+    const shown: string[] = [];
+    const responses = new Responses(new Client({ url, customerId: "local", maxRetries: 0 }), "sess_1", (text) => {
+      shown.push(text);
+      return () => shown.splice(shown.indexOf(text), 1);
+    });
+    return { responses, shown };
+  }
+
+  it("keeps a typed question whose network dropped on its way, though the browser says offline by the time it fails", async () => {
+    let online = true;
+    router.serve("POST", "/v1/agents/sessions/sess_1/responses", () => {
+      online = false;
+      return { drop: true };
+    });
+    const { responses, shown } = showing(router.url);
+
+    await withOnLine(() => online, () => assert.rejects(responses.create("Plan a weekend in Lisbon"), RouterError));
+
+    assert.deepEqual(shown, ["Plan a weekend in Lisbon"], "the router had it, and its reply may still come");
+  });
+
+  it("takes a typed question back out when the browser said it was offline as it was asked", async () => {
+    router.serve("POST", "/v1/agents/sessions/sess_1/responses", { drop: true });
+    const { responses, shown } = showing(router.url);
+
+    await withOnLine(() => false, () => assert.rejects(responses.create("Plan a weekend in Lisbon"), RouterError));
+
+    assert.deepEqual(shown, []);
+  });
+
+  it("takes a typed question back out when the TLS handshake failed, since nothing went over it", async () => {
+    // https to a router serving plain http: the handshake fails before any request is written.
+    const secure = router.url.replace(/^http:/, "https:");
+    const shown: string[] = [];
+    const responses = new Responses(new Client({ url: secure, customerId: "local", maxRetries: 0 }), "sess_1", (text) => {
+      shown.push(text);
+      return () => shown.splice(shown.indexOf(text), 1);
+    });
+
+    await assert.rejects(responses.create("Plan a weekend in Lisbon"), RouterError);
+
+    assert.deepEqual(shown, []);
+    assert.equal(router.requestsTo("POST", "/v1/agents/sessions/sess_1/responses").length, 0);
   });
 
   it("asks again under the same request id, so a retry is answered once", async () => {

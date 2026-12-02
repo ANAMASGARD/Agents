@@ -55,6 +55,13 @@ export type AgentFailure = {
   /** What went wrong, as the router put it. */
   readonly message: string;
   /**
+   * What a program branches on rather than the words: `prompt_injection` for a reply the screen
+   * refused, `prompt_injection_unchecked` for one it could not check in time, `invalid_image`,
+   * `invalid_request` for a frame the router could not read, or the empty string when it named
+   * none. More may come, so a `switch` over it needs a `default`.
+   */
+  readonly code: string;
+  /**
    * Which part of the agent it came from, as the router names it: `stt`, `llm`, `sts`, `tts`,
    * or the empty string when it named none. A call shows "can't hear you" for one and "can't
    * speak" for another.

@@ -72,7 +72,7 @@ class FakeSession {
   }
   /** The agent reported something going wrong, or with no message, works again. */
   fails(message = "", context = "", at = 0) {
-    this.state.partialNext({ failure: message ? { message, context, at } : undefined });
+    this.state.partialNext({ failure: message ? { message, code: "", context, at } : undefined });
   }
   /** The session's socket dropped for good. */
   drop() {
@@ -1267,6 +1267,53 @@ describe("AgentChat over an incognito session", () => {
     );
     assert.equal(reply?.steps[1]?.["name"], "weather");
     assert.equal(reply?.thinking("r1"), "They want Lisbon's weather.");
+    await chat.close();
+  });
+
+  it("titles a tool call's step as the tool declared, as a kept reply's step is, rather than by the tool's name", async () => {
+    const { chat, connection, shown } = await asked();
+
+    connection.send({ type: "responding", turn_id: "t1" });
+    const call = { tool_call_id: "call_1", tool: "weather", turn_id: "t1", started_at: "2026-11-18T09:00:01Z", duration_ms: 0 };
+    connection.send({ type: "tool_call.started", ...call, status: "in_progress", display_title: "Checking the weather" });
+    connection.send({ type: "tool_call.finished", ...call, status: "success", display_title: "Checking the weather", duration_ms: 40 });
+    connection.send({ type: "tool_call.started", ...call, tool_call_id: "call_2", tool: "maps", status: "in_progress" });
+    await until(() => shown().at(-1)?.steps.length === 2, "the tool calls never showed");
+
+    const [titled, untitled] = shown().at(-1)?.steps ?? [];
+    assert.equal(titled?.["display_title"], "Checking the weather");
+    assert.equal(titled?.["status"], "completed");
+    assert.equal(untitled?.["display_title"], undefined);
+    await chat.close();
+  });
+
+  it("says how a call is going only while it runs, and why the person declined one, as Stream Chat keeps the step", async () => {
+    const { chat, connection, shown } = await asked();
+    const step = (id: string) => shown().at(-1)?.steps.find((one) => one["id"] === id);
+
+    connection.send({ type: "responding", turn_id: "t1" });
+    const call = { tool: "flights", turn_id: "t1", started_at: "2026-11-18T09:00:01Z", duration_ms: 0 };
+    connection.send({ type: "tool_call.progress", ...call, tool_call_id: "ran", status: "in_progress", progress: "Searching 40 airlines" });
+    await until(() => step("ran")?.["summary"] === "Searching 40 airlines", "the progress never showed");
+    connection.send({ type: "tool_call.finished", ...call, tool_call_id: "ran", status: "success", progress: "Searching 40 airlines", duration_ms: 900 });
+    connection.send({
+      type: "tool_call.finished",
+      ...call,
+      tool_call_id: "declined",
+      status: "cancelled",
+      rejected_at: "2026-11-18T09:00:03Z",
+      error: "Not that card",
+      progress: "Charging your card",
+    });
+    connection.send({ type: "tool_call.progress", ...call, tool_call_id: "paused", status: "paused" });
+    await until(() => step("paused") !== undefined, "the call in a new status never showed");
+
+    assert.equal(step("ran")?.["status"], "completed");
+    assert.equal(step("ran")?.["summary"], undefined, "a finished call says nothing more of how it went");
+    assert.equal(step("ran")?.["duration_ms"], 900);
+    assert.equal(step("declined")?.["summary"], "Not that card");
+    assert.equal(step("paused")?.["status"], "paused", "a status a newer router added is passed on as it came");
+    assert.equal(step("paused")?.["duration_ms"], undefined, "nor is it taken for finished");
     await chat.close();
   });
 
