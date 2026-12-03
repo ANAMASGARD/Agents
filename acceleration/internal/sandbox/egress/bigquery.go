@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/GetStream/Vision-Agents/acceleration/internal/quote"
 )
 
 const (
@@ -202,9 +204,5 @@ func said(raw []byte, pairs []string) string {
 	if len(message) <= maxSaid {
 		return message
 	}
-	end := maxSaid
-	for !utf8.RuneStart(message[end]) {
-		end--
-	}
-	return message[:end]
+	return quote.CutAtRune(message, maxSaid)
 }
