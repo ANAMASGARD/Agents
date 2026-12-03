@@ -210,7 +210,22 @@ parsing a message. Every `failure` the SDK publishes is one: `AgentSession.failu
 `VoiceSession.failure` (Stream Video's and the device's errors as `Transport`, with them as the
 cause) and `Conversation.failure`, the router's `error` frame as `Reported`.
 `AgentsException.reporting` is how an error becomes one, and a cancellation becomes none. A 401
-with a `TokenProvider` refreshes once and retries once, single-flighted behind a `Mutex`.
+with a `TokenProvider` refreshes once and retries once, single-flighted behind a `Mutex`, and
+only while the user set is the one it was sent for (`expireToken(refused, sentFor)`): a body
+written for one user is never sent again as the next. The `Identity` is read once (`acting`) and
+both attempts' `headers(who)` are built from it (the retry from the same user set again with a new
+token, `againAs`), as are `SessionSocket.open`'s two dials, so a `setUser` between the check and
+the retry cannot send it as the new user. `againAs` is null once another user, or none, is set,
+and the first 401 (or socket refusal) stands: no provider of a user signed out is asked, which
+for a guest with a store would renew the guest who left. The token held
+(`cached`) is kept with whom it was fetched for, and another user's is never used.
+
+A log line names no host or URL. `warn` takes no throwable, since logcat would print its stack
+trace and OkHttp's messages in it name the router's host and port; what failed goes in as
+`described(e)`: an `Http`'s status and request id; the type alone for a `Transport`, an
+`IOException` or anything either caused, whose message can name the host; otherwise the type and
+its message, so an app's own handler or `TokenProvider` failure says what it was. An anonymous
+class is named by the nearest type it extends that has a name.
 
 `Http` is read by one function, `refusal` in `Requests.kt`, for a request and a refused socket
 handshake alike: `reason` is the envelope's `message`, beside `type`, `code` and `docUrl` as
