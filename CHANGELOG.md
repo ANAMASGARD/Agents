@@ -1,5 +1,15 @@
 # Unreleased
 
+## Breaking Changes
+
+- JavaScript SDK: `sessions.resume(id, options)` is `sessions.attach(id, options)`, and `Agent.resume` is `Agent.attach`, the name Swift and Kotlin give it; their options are `AttachOptions`, with `ResumeOptions` kept as a deprecated alias. They do what `resume` did: an ended conversation is carried on with the tools and `tool_timeout_ms` given, and a live one is followed as it is.
+
+## New Features
+
+### JavaScript: public API names follow Swift and Kotlin
+
+`RouterError.isServerSideOnly` says the router refused a path or field only a backend may send (403 `server_side_only`), as Swift's `AgentsError.isServerSideOnly` and Kotlin's `AgentsException.isServerSideOnly` do; another 403, such as a suspended account, is not. The README's snooze example counts 15 minutes from the task's pending `next_run_at` rather than from now, which the router refuses with `interval_too_short` when the run is further off, and it says to rename `Message`, `User`, `Call` and `RequestOptions` on import in an app that also imports them from `stream-chat` or `@stream-io/video-client`. `Branching`, the type the public `Responses` constructor takes, is exported; an app still reads a session's turns from `session.responses`.
+
 ## Bug Fixes
 
 ### JavaScript: a request, a Stream client or a guest goes only to the user it belongs to
