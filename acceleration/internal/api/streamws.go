@@ -340,9 +340,10 @@ func (s *Server) streamSTT(
 				if transcript, settled := event.(stt.Transcript); settled && transcript.Final() {
 					cost.stamp(encoded)
 				}
-				if err := out.frame(encoded); err != nil {
-					return
-				}
+				// After a failed write the loop keeps reading and drops the events. The session stops at the
+				// first event nobody takes, and what it would have billed after that is lost. The connection
+				// fails every later write at once, so the dropped events cost no I/O.
+				_ = out.frame(encoded)
 			}
 		}
 	}()
@@ -423,9 +424,10 @@ func (s *Server) streamTTS(
 	go func() {
 		defer writing.Done()
 		for event := range session.Events() {
-			if err := writeTTS(out, event, cost); err != nil {
-				return
-			}
+			// After a failed write the loop keeps reading and drops the events. The session stops at the
+			// first event nobody takes, and what it would have billed after that is lost. The connection
+			// fails every later write at once, so the dropped events cost no I/O.
+			_ = writeTTS(out, event, cost)
 		}
 	}()
 
@@ -640,9 +642,10 @@ func (s *Server) streamSTS(
 		defer writing.Done()
 		for event := range session.Events() {
 			updates.heard(event)
-			if err := writeSTS(out, event, cost); err != nil {
-				return
-			}
+			// After a failed write the loop keeps reading and drops the events. The session stops at the
+			// first event nobody takes, and what it would have billed after that is lost. The connection
+			// fails every later write at once, so the dropped events cost no I/O.
+			_ = writeSTS(out, event, cost)
 		}
 	}()
 

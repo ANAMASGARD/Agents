@@ -47,6 +47,7 @@ func TestStreamsSuite(t *testing.T) {
 func (s *StreamsSuite) SetupSuite() {
 	s.logged = &lockedLog{}
 	s.logs = s.logged
+	s.recordsConversations = true
 	s.RouterSuite.SetupSuite()
 }
 
