@@ -270,6 +270,8 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = conn.Close()
 		return
 	}
+	// The listener's send deadline stays on: the tunnel's TLS runs over this connection, and the deadline times what
+	// the listener's own TLS writes under it.
 	early, _ := buffered.Reader.Peek(buffered.Reader.Buffered())
 	p.tunnel(&readFirst{Conn: conn, first: bytes.NewReader(early)},
 		tunnel{credential: credential, owner: owner, host: host, label: label, session: record.Session})
@@ -300,6 +302,7 @@ func (p *Proxy) passthrough(w http.ResponseWriter, r *http.Request, owner, sessi
 		_ = upstream.Close()
 		return
 	}
+	untime(hijacked)
 	count(otherHost, http.MethodConnect, decisionBlind, http.StatusOK)
 	tunnelsOpen.Inc()
 	defer tunnelsOpen.Dec()
