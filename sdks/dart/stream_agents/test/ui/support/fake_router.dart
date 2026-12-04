@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter_test/flutter_test.dart';
 
 /// Configurable loopback HTTP + WebSocket router for UI widget tests.
 final class UiTestRouter {
@@ -259,5 +260,22 @@ Future<void> waitUntil(
       throw TimeoutException('waitUntil timed out after $timeout');
     }
     await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+}
+
+/// Pumps both the real async event loop (for loopback HTTP/WS I/O) and the widget test
+/// FakeAsync queue until [predicate] holds or [timeout] elapses.
+Future<void> pumpUntil(
+  WidgetTester tester,
+  bool Function() predicate, {
+  Duration timeout = const Duration(seconds: 5),
+}) async {
+  final deadline = DateTime.now().add(timeout);
+  while (!predicate()) {
+    if (DateTime.now().isAfter(deadline)) {
+      throw TimeoutException('pumpUntil timed out after $timeout');
+    }
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+    await tester.pump();
   }
 }

@@ -6,16 +6,18 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-const _areas = ['core', 'chat', 'flutter', 'rtc', 'state'];
+const _areas = ['core', 'chat', 'flutter', 'rtc', 'state', 'ui'];
 
 /// What each area may import from another: core nothing; chat, flutter and rtc core's barrel;
-/// state coordinates core, chat, flutter and rtc through their barrels.
+/// state coordinates core, chat, flutter and rtc through their barrels; ui builds Flutter widgets
+/// on top of core, chat, flutter, rtc and state.
 const _reaches = {
   'core': <String>[],
   'chat': ['core'],
   'flutter': ['core'],
   'rtc': ['core'],
   'state': ['core', 'chat', 'flutter', 'rtc'],
+  'ui': ['core', 'chat', 'flutter', 'rtc', 'state'],
 };
 
 /// The third-party packages only the areas listing them use. A package in no list is shared.
@@ -24,6 +26,7 @@ const _owned = {
   'flutter': ['connectivity_plus'],
   'rtc': ['stream_video_flutter', 'image'],
   'state': ['stream_video_flutter'],
+  'ui': ['stream_video_flutter'],
 };
 
 /// What a pure-Dart area may import besides its own files: the libraries every platform has, a
@@ -108,6 +111,7 @@ void main() {
       'src/flutter/flutter.dart',
       'src/rtc/rtc.dart',
       'src/state/state.dart',
+      'src/ui/ui.dart',
     ]);
   });
 

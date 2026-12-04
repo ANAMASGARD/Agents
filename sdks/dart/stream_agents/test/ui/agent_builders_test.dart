@@ -137,7 +137,9 @@ void main() {
         router.latestSocket
           ..send({'type': 'responding', 'turn_id': 't1'})
           ..send({'type': 'responded', 'turn_id': 't1', 'text': 'Reply from A'});
-        await waitUntil(() => controllerA.conversation.messages.isNotEmpty);
+        await waitUntil(
+          () => controllerA.conversation.messages.any((m) => m.text == 'Reply from A'),
+        );
       });
       await tester.pump();
 

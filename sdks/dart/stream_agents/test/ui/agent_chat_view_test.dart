@@ -62,18 +62,18 @@ void main() {
         // Tap a starter chip -> sends message and receives reply.
         await tester.tap(find.text('Check order A-1042'));
         await tester.pump();
+        await pumpUntil(tester, () => router.asked.isNotEmpty);
         await tester.runAsync(() async {
-          await waitUntil(() => router.asked.isNotEmpty);
           router.latestSocket
             ..send({'type': 'responding', 'turn_id': 't-1'})
             ..send({'type': 'responded', 'turn_id': 't-1', 'text': 'Order A-1042 arrives Friday.'});
-          await waitUntil(
-            () => controller.conversation.messages.any(
-              (m) => m.text == 'Order A-1042 arrives Friday.',
-            ),
-          );
         });
-        await tester.pump();
+        await pumpUntil(
+          tester,
+          () => controller.conversation.messages.any(
+            (m) => m.text == 'Order A-1042 arrives Friday.',
+          ),
+        );
         await tester.pump(const Duration(milliseconds: 50));
 
         expect(router.asked.single['text'], 'Check order A-1042');
@@ -110,7 +110,7 @@ void main() {
               controller: controller,
               errorBuilder: (_, error, retry) => Row(
                 children: [
-                  Text('CustomError:${error.message}'),
+                  Expanded(child: Text('CustomError:${error.message}')),
                   TextButton(onPressed: retry, child: const Text('RetryNow')),
                 ],
               ),
@@ -127,9 +127,7 @@ void main() {
       router.failGet = false;
       await tester.tap(find.text('RetryNow'));
       await tester.pump();
-      await tester.runAsync(() async {
-        await waitUntil(() => controller.isConnected.value && controller.error.value == null);
-      });
+      await pumpUntil(tester, () => controller.isConnected.value && controller.error.value == null);
       await tester.pump();
 
       expect(find.textContaining('CustomError:'), findsNothing);

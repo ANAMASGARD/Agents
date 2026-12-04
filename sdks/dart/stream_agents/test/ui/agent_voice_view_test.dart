@@ -123,7 +123,7 @@ void main() {
       await tester.tap(find.textContaining('Err:'));
       await tester.pump();
       expect(retryCount, 1);
-      await tester.runAsync(() => waitUntil(() => !voice.isStarting.value));
+      await pumpUntil(tester, () => !voice.isStarting.value);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.runAsync(() async {
