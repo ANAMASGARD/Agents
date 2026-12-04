@@ -104,12 +104,12 @@ abstract final class Photos {
       throw ConfigurationException('${photo.name} could not be read');
     }
     final ui.Image image;
-    ui.ImmutableBuffer? buffer;
     ui.Codec? codec;
     try {
-      buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+      // `instantiateImageCodecWithSize` takes ownership of the `ImmutableBuffer` and disposes it
+      // internally once the descriptor is created.
       codec = await ui.instantiateImageCodecWithSize(
-        buffer,
+        await ui.ImmutableBuffer.fromUint8List(bytes),
         getTargetSize: (width, height) {
           final shrink = scale(width, height);
           return ui.TargetImageSize(
@@ -124,7 +124,6 @@ abstract final class Photos {
       throw ConfigurationException('${photo.name} is not a photo: the agent takes only photos');
     } finally {
       codec?.dispose();
-      buffer?.dispose();
     }
     final ByteData? rgba;
     final int width;
