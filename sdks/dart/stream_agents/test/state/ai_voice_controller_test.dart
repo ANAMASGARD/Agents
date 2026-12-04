@@ -78,6 +78,12 @@ void main() {
         controller.presence.value,
         const VoicePresence(agentState: AIVoiceAgentState.idle, statusLabel: ''),
       );
+
+      // Disposing an active standalone controller tears down its session automatically.
+      final active = AIVoiceController.standalone(agents: agents);
+      await active.start();
+      active.dispose();
+      await waitUntil(() => router.commands.where((c) => c['type'] == 'close').length >= 2);
     });
 
     test(

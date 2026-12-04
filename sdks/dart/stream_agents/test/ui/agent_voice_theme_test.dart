@@ -54,6 +54,7 @@ void main() {
             ),
           ),
         );
+        await tester.pumpAndSettle();
 
         expect(maybe, override);
         expect(resolved.agentColors, const [Color(0xFF112233)]);

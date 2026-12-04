@@ -141,18 +141,17 @@ void main() {
 
         // Hold reconnect behind a gate and drop socket so controller enters reconnecting state.
         final gate = router.socketGate = Completer<void>();
-        await tester.runAsync(() async {
-          await router.latestSocket.drop();
-          await waitUntil(() => controller.isReconnecting.value);
-        });
+        await tester.runAsync(() => router.latestSocket.drop());
+        await pumpUntil(tester, () => controller.isReconnecting.value);
         await tester.pump();
         expect(find.text('ReconnectingCustom'), findsOneWidget);
 
         // Release gate and wait for reconnection.
         gate.complete();
-        await tester.runAsync(() async {
-          await waitUntil(() => controller.isConnected.value && !controller.isReconnecting.value);
-        });
+        await pumpUntil(
+          tester,
+          () => controller.isConnected.value && !controller.isReconnecting.value,
+        );
         await tester.pump();
         expect(find.text('ReconnectingCustom'), findsNothing);
 
