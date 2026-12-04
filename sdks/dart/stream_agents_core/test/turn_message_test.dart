@@ -57,21 +57,38 @@ void main() {
         '{"pending_work":false,"type":"responded","turn_id":"t2","text":"Sunny and 24°C.",'
         '"time_to_first_token_ms":90}';
 
-    test('a reply is one message across its tools\' turns, with every step in order', () {
-      final conversation = play([...toolTurn, ...answerTurn, (3100, answered)], from: asked);
+    test('assembles multi-turn replies in order and tracks generating state across lifecycle', () {
+      // Between tool completion and next turn: still generating while connected.
+      final betweenTurns = play(toolTurn, from: asked);
+      expect(
+        TurnMessage.messages(betweenTurns, userId: 'ada', isConnected: true).last.isGenerating,
+        isTrue,
+      );
 
-      final messages = TurnMessage.messages(conversation, userId: 'ada', isConnected: true);
+      // While streaming the continuation turn: generating when connected, not when disconnected.
+      final writing = play([...toolTurn, ...answerTurn], from: asked);
+      expect(
+        TurnMessage.messages(writing, userId: 'ada', isConnected: true).last.isGenerating,
+        isTrue,
+      );
+      expect(
+        TurnMessage.messages(writing, userId: 'ada', isConnected: false).last.isGenerating,
+        isFalse,
+      );
 
+      // Complete reply merges both turns into one message with every step in order.
+      final complete = play([...toolTurn, ...answerTurn, (3100, answered)], from: asked);
+      final messages = TurnMessage.messages(complete, userId: 'ada', isConnected: true);
       expect(messages.map((message) => (message.isAgentReply, message.text)), [
         (false, 'Weather in Lisbon?'),
         (true, 'Let me look.\n\nSunny and 24°C.'),
       ]);
-      final reply = messages.last;
-      expect(reply.id, 't1');
-      expect(reply.at, ms(10));
-      expect(reply.isGenerating, isFalse);
+      final doneReply = messages.last;
+      expect(doneReply.id, 't1');
+      expect(doneReply.at, ms(10));
+      expect(doneReply.isGenerating, isFalse);
       // Records compare their maps by identity, so each step is compared as a list.
-      expect(reply.steps.map((step) => [step.type, step.payload]), [
+      expect(doneReply.steps.map((step) => [step.type, step.payload]), [
         [
           'ai_reasoning',
           {'id': 'r1', 'status': 'completed', 'duration_ms': 1490},
@@ -92,103 +109,24 @@ void main() {
           {'id': 'r2', 'status': 'completed', 'duration_ms': 800},
         ],
       ]);
-      expect(reply.reasoning, {'r1': "They want Lisbon's weather.", 'r2': 'Sunny, 24.'});
-      expect(reply.customData, isEmpty);
-    });
+      expect(doneReply.reasoning, {'r1': "They want Lisbon's weather.", 'r2': 'Sunny, 24.'});
+      expect(doneReply.customData, isEmpty);
 
-    test('the latest reply is being written while the socket carries it', () {
-      final writing = play([...toolTurn, ...answerTurn], from: asked);
-
-      expect(
-        TurnMessage.messages(writing, userId: 'ada', isConnected: true).last.isGenerating,
-        isTrue,
-      );
-    });
-
-    test('a reply whose tools are done is still being written until its next turn is', () {
-      final betweenTurns = play(toolTurn, from: asked);
-
-      expect(
-        TurnMessage.messages(betweenTurns, userId: 'ada', isConnected: true).last.isGenerating,
-        isTrue,
-      );
-    });
-
-    test('a reply is not being written once the socket is gone', () {
-      final writing = play([...toolTurn, ...answerTurn], from: asked);
-
-      expect(
-        TurnMessage.messages(writing, userId: 'ada', isConnected: false).last.isGenerating,
-        isFalse,
-      );
-    });
-
-    test('a reply asked over mid-thought is left as it was, no longer being written', () {
+      // Asking over a reply mid-thought leaves it non-generating on its streaming round.
       final thinking = play([...toolTurn, ...answerTurn.take(2)], from: asked);
       final askedAgain = thinking.said('Never mind.', at: ms(4000));
-
-      final messages = TurnMessage.messages(askedAgain, userId: 'ada', isConnected: true);
-
-      expect(messages.map((message) => message.isGenerating), [false, false, false]);
+      final interrupted = TurnMessage.messages(askedAgain, userId: 'ada', isConnected: true);
+      expect(interrupted.map((message) => message.isGenerating), [false, false, false]);
       expect(
-        messages[1].steps.last.payload['status'],
+        interrupted[1].steps.last.payload['status'],
         'streaming',
         reason: 'the round it was left on',
       );
     });
 
-    test('a message built again unchanged is equal', () {
-      final running = play([
-        ...toolTurn.take(4),
-        (
-          1700,
-          '{"type":"ui_completed","turn_id":"t1","format":"openui","mode":"replace",'
-              r'"content":"root = Card([])"}',
-        ),
-      ], from: asked);
-
-      // Built twice from the same conversation, with maps that are not the same objects.
-      expect(reply(running), reply(running));
-      expect(reply(running).hashCode, reply(running).hashCode);
-    });
-
-    test('a message whose call completed is not equal to the one before', () {
-      final running = play([
-        ...toolTurn.take(4),
-        (
-          1700,
-          '{"type":"ui_completed","turn_id":"t1","format":"openui","mode":"replace",'
-              r'"content":"root = Card([])"}',
-        ),
-      ], from: asked);
-
-      final ran = play([(2000, callFrame('finished', 'success', 500))], from: running);
-      expect(reply(ran), isNot(reply(running)));
-    });
-
-    test('a message whose card changed is not equal to the one before', () {
-      final running = play([
-        ...toolTurn.take(4),
-        (
-          1700,
-          '{"type":"ui_completed","turn_id":"t1","format":"openui","mode":"replace",'
-              r'"content":"root = Card([])"}',
-        ),
-      ], from: asked);
-
-      final recarded = play([
-        (
-          1800,
-          '{"type":"ui_completed","turn_id":"t1","format":"openui","mode":"replace",'
-              r'"content":"root = Card([Text(\"Sunny\")])"}',
-        ),
-      ], from: running);
-      expect(reply(recarded), isNot(reply(running)));
-    });
-
-    test("a running call's step says how it is going, and nothing of how long", () {
+    test('maps running, declined, failed, stopped, and unknown tool call step payloads', () {
+      // Running call shows progress summary and omits duration_ms.
       final running = play(toolTurn.take(5).toList(), from: asked);
-
       expect(reply(running).steps.last.payload, {
         'id': 'call_1',
         'name': 'weather',
@@ -196,9 +134,8 @@ void main() {
         'display_title': 'Checking the weather',
         'summary': 'Reading the forecast',
       });
-    });
 
-    test("a declined call's step says why it did not run", () {
+      // Declined call (rejected_at set) reports cancelled status, error summary, and duration.
       final declined = play([
         ...toolTurn.take(4),
         (
@@ -211,7 +148,6 @@ void main() {
           ),
         ),
       ], from: asked);
-
       expect(reply(declined).steps.last.payload, {
         'id': 'call_1',
         'name': 'weather',
@@ -220,34 +156,28 @@ void main() {
         'summary': 'Not allowed in time',
         'duration_ms': 200,
       });
-    });
 
-    test("a failed call's step shows it as failed", () {
+      // Failed call reports failed status.
       final failed = play([
         ...toolTurn.take(4),
         (1700, callFrame('finished', 'failed', 200, extra: ',"error":"weather unreachable"')),
       ], from: asked);
-
       expect(reply(failed).steps.last.payload['status'], 'failed');
-    });
 
-    test("a call stopped rather than declined says nothing of why on its step", () {
+      // Stopped call (cancelled without rejected_at) omits summary.
       final stopped = play([
         ...toolTurn.take(4),
         (1700, callFrame('finished', 'cancelled', 200, extra: ',"error":"the reply was stopped"')),
       ], from: asked);
-
       expect(reply(stopped).steps.last.payload.containsKey('summary'), isFalse);
-    });
 
-    test('a call status this SDK does not know is passed on as it came', () {
+      // Unknown status is passed through verbatim.
       final paused = play([...toolTurn.take(4), (1700, callFrame('progress', 'paused', 200))]);
-
       expect(reply(paused).steps.last.payload['status'], 'paused');
     });
 
-    test('a reply with UI carries its latest card as a kept one does', () {
-      final conversation = play([
+    test('carries latest UI card in customData and compares equality deeply', () {
+      final withUi = play([
         (10, '{"type":"responding","turn_id":"t1"}'),
         (
           20,
@@ -255,12 +185,35 @@ void main() {
               r'"content":"root = Card([])"}',
         ),
       ], from: asked);
-
-      final reply = TurnMessage.messages(conversation, userId: 'ada', isConnected: true).last;
-
-      expect(reply.customData, {
+      expect(reply(withUi).customData, {
         'ai_ui': {'v': 1, 'format': 'openui', 'status': 'complete', 'content': 'root = Card([])'},
       });
+
+      final running = play([
+        ...toolTurn.take(4),
+        (
+          1700,
+          '{"type":"ui_completed","turn_id":"t1","format":"openui","mode":"replace",'
+              r'"content":"root = Card([])"}',
+        ),
+      ], from: asked);
+
+      // Built twice from the same conversation with fresh maps compares equal with same hash.
+      expect(reply(running), reply(running));
+      expect(reply(running).hashCode, reply(running).hashCode);
+
+      // Completing a tool call or changing the card produces an unequal message.
+      final ran = play([(2000, callFrame('finished', 'success', 500))], from: running);
+      expect(reply(ran), isNot(reply(running)));
+
+      final recarded = play([
+        (
+          1800,
+          '{"type":"ui_completed","turn_id":"t1","format":"openui","mode":"replace",'
+              r'"content":"root = Card([Text(\"Sunny\")])"}',
+        ),
+      ], from: running);
+      expect(reply(recarded), isNot(reply(running)));
     });
   });
 }

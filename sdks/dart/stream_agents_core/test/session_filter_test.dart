@@ -9,18 +9,12 @@ void main() {
       SessionFilter.or([SessionFilter.projectId(project), SessionFilter.agent(agent)]),
     ]);
 
-    test('filters built from the same conditions are equal', () {
+    test('equality and hashCode compare nested conditions and combinators deeply', () {
       expect(build('a', 'docs'), build('a', 'docs'));
       expect(build('a', 'docs').hashCode, build('a', 'docs').hashCode);
-    });
-
-    test('filters naming another agent are not equal', () {
       expect(build('a', 'docs'), isNot(build('a', 'billing')));
-    });
 
-    test('an and is not equal to an or of the same conditions', () {
       const conditions = [SessionFilter.projectId('a'), SessionFilter.projectId('b')];
-
       expect(const SessionFilter.and(conditions), isNot(const SessionFilter.or(conditions)));
     });
   });
