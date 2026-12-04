@@ -72,7 +72,8 @@ void main() {
       // voice orb runs a continuous repeating animation.
       await tester.tap(find.byTooltip('Start voice'));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump();
 
       expect(tester.takeException(), isNull);
       expect(find.byType(AgentVoiceView), findsOneWidget);
@@ -93,7 +94,8 @@ void main() {
       // Close voice view and verify we return cleanly to AgentChatView.
       await tester.tap(find.byTooltip('End call'));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump();
 
       expect(tester.takeException(), isNull);
       expect(find.byType(AgentVoiceView), findsNothing);
