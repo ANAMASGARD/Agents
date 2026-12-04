@@ -6,6 +6,21 @@
 library;
 
 export 'src/chat/chat.dart';
-// Only the SDK writes the state it shows.
-export 'src/core/core.dart' hide LiveValueController;
+// Only the SDK writes the state it shows and wires internal device signals.
+export 'src/core/core.dart'
+    hide
+        Background,
+        DeviceSignal,
+        DeviceSignals,
+        Foreground,
+        GraceOver,
+        LiveValueController,
+        NetworkAvailable,
+        NetworkLost,
+        NoopDeviceSignals,
+        Settled,
+        Watching,
+        deviceSignals;
+export 'src/flutter/flutter.dart';
 export 'src/rtc/rtc.dart';
+export 'src/state/state.dart';

@@ -6,19 +6,24 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-const _areas = ['core', 'chat', 'rtc'];
+const _areas = ['core', 'chat', 'flutter', 'rtc', 'state'];
 
-/// What each area may import from another: core nothing, chat and rtc core's barrel.
+/// What each area may import from another: core nothing; chat, flutter and rtc core's barrel;
+/// state coordinates core, chat, flutter and rtc through their barrels.
 const _reaches = {
   'core': <String>[],
   'chat': ['core'],
+  'flutter': ['core'],
   'rtc': ['core'],
+  'state': ['core', 'chat', 'flutter', 'rtc'],
 };
 
 /// The third-party packages only the areas listing them use. A package in no list is shared.
 const _owned = {
   'chat': ['stream_chat', 'image'],
+  'flutter': ['connectivity_plus'],
   'rtc': ['stream_video_flutter', 'image'],
+  'state': ['stream_video_flutter'],
 };
 
 /// What a pure-Dart area may import besides its own files: the libraries every platform has, a
@@ -39,12 +44,8 @@ const _portable = [
 /// What each area kept to a list may import besides its own files.
 const _pureDart = {'core': _portable};
 
-/// What single files may import besides their area's list: the device watch reads Flutter and
-/// its connectivity plugin, which tell core when the app is in the background or the device
-/// offline. No other file of core imports Flutter.
-const _perFile = {
-  'lib/src/core/device_watch.dart': ['package:flutter/', 'package:connectivity_plus/'],
-};
+/// Per-file allowlist exceptions (empty: `core` is strictly pure Dart).
+const _perFile = <String, List<String>>{};
 
 /// What a pure-Dart area's tests keep out, so they would run without Flutter: Flutter itself,
 /// and the public library, which brings rtc and Stream Video with it.
@@ -100,11 +101,13 @@ void main() {
     expect(stray, isEmpty);
   });
 
-  test('the public library exports the three area barrels and nothing else', () {
+  test('the public library exports the area barrels and nothing else', () {
     expect(_directives('lib/')['lib/stream_agents.dart'], [
       'src/chat/chat.dart',
       'src/core/core.dart',
+      'src/flutter/flutter.dart',
       'src/rtc/rtc.dart',
+      'src/state/state.dart',
     ]);
   });
 

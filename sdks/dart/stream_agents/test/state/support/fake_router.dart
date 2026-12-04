@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
+
 /// Configurable loopback HTTP + WebSocket router for state-holder tests.
 final class StateTestRouter {
   StateTestRouter._(this._server) {
@@ -61,8 +63,7 @@ final class StateTestRouter {
         await request.response.close();
         return;
       }
-      final ws = await WebSocketTransformer.upgrade(request);
-      final testSocket = StateTestSocket(ws, onCommand: commands.add);
+      final testSocket = await _upgradeSocket(request, onCommand: commands.add);
       sockets.add(testSocket);
       return;
     }
@@ -211,27 +212,56 @@ final class StateTestRouter {
   }
 }
 
+Future<StateTestSocket> _upgradeSocket(
+  HttpRequest request, {
+  required void Function(Map<String, Object?>) onCommand,
+}) async {
+  final key = request.headers.value('sec-websocket-key')!;
+  final accept = base64.encode(
+    sha1.convert(utf8.encode('${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11')).bytes,
+  );
+  request.response
+    ..statusCode = HttpStatus.switchingProtocols
+    ..headers.set('connection', 'Upgrade')
+    ..headers.set('upgrade', 'websocket')
+    ..headers.set('sec-websocket-accept', accept);
+  final connection = await request.response.detachSocket();
+  return StateTestSocket(
+    WebSocket.fromUpgradedSocket(connection, serverSide: true),
+    connection,
+    onCommand: onCommand,
+  );
+}
+
 /// Server-side WebSocket wrapper for driving agent events in tests.
 final class StateTestSocket {
-  StateTestSocket(this._socket, {required void Function(Map<String, Object?>) onCommand}) {
-    _socket.listen((frame) {
-      final decoded = jsonDecode('$frame') as Map<String, Object?>;
-      onCommand(decoded);
-      _commands.add(decoded);
-      if (decoded['type'] == 'close') {
-        unawaited(_socket.close(1000, 'the session ended'));
-      }
-    });
+  StateTestSocket(
+    this._socket,
+    this._connection, {
+    required void Function(Map<String, Object?>) onCommand,
+  }) {
+    _socket.listen(
+      (frame) {
+        final decoded = jsonDecode('$frame') as Map<String, Object?>;
+        onCommand(decoded);
+        _commands.add(decoded);
+        if (decoded['type'] == 'close') {
+          unawaited(_socket.close(1000, 'the session ended'));
+        }
+      },
+      onError: (Object _) {},
+    );
   }
 
   final WebSocket _socket;
+  final Socket _connection;
   final _commands = <Map<String, Object?>>[];
 
   List<Map<String, Object?>> get receivedCommands => _commands;
 
   void send(Map<String, Object?> event) => _socket.add(jsonEncode(event));
 
-  Future<void> drop() => _socket.close(1006, 'network dropped');
+  Future<void> drop() async => _connection.destroy();
 
   Future<void> close() => _socket.close(1000, 'closed');
 }

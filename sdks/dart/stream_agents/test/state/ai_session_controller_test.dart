@@ -157,7 +157,11 @@ void main() {
         final controller = AISessionController(agents: agents, lazy: false);
         await controller.open();
 
-        final badFile = XFile.fromData(Uint8List.fromList([1, 2, 3]), name: 'notes.pdf');
+        final badFile = XFile.fromData(
+          Uint8List.fromList([1, 2, 3]),
+          name: 'notes.pdf',
+          path: 'notes.pdf',
+        );
         await controller.send('Please read this', attachments: [badFile]);
         await pumpEventQueue();
 

@@ -177,6 +177,7 @@ void main() {
 
         first.value = 'alpha-2';
         await tester.pump();
+        await tester.pump();
         expect(find.text('alpha-2'), findsOneWidget);
 
         // Re-bind to a different LiveValue and verify old subscription is cancelled.
@@ -197,6 +198,7 @@ void main() {
         expect(second.activeSubscriptions, 1);
 
         second.value = 'beta-2';
+        await tester.pump();
         await tester.pump();
         expect(find.text('beta-2'), findsOneWidget);
 

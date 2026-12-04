@@ -9,8 +9,6 @@ import 'package:test/test.dart';
 import 'package:stream_agents/src/core/backend.dart' show streamClient;
 import 'package:stream_agents/src/core/agent_session.dart' show Reconnection;
 import 'package:stream_agents/src/core/core.dart';
-import 'package:stream_agents/src/core/device_watch.dart';
-import 'package:stream_agents/src/core/recovery.dart';
 import 'package:stream_agents/src/core/generated/api.dart' as api;
 import 'package:stream_agents/src/core/wire.dart';
 
@@ -3612,7 +3610,7 @@ void main() {
           deviceSignals = () => device;
         });
 
-        tearDown(() => deviceSignals = AppAndNetwork.new);
+        tearDown(() => deviceSignals = NoopDeviceSignals.new);
 
         test('losing its network holds every attempt to open the socket again', () async {
           final chat = await agents.chat();

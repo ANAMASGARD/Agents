@@ -158,13 +158,14 @@ final class AISessionController extends ChangeNotifier {
     if (_session case final existing?) return Future<AgentSession>.value(existing);
     if (_opening case final inFlight?) return inFlight;
 
-    final future = _doOpen();
-    _opening = future.whenComplete(() {
-      if (identical(_opening, future)) {
+    late final Future<AgentSession> tracked;
+    tracked = _doOpen().whenComplete(() {
+      if (identical(_opening, tracked)) {
         _opening = null;
       }
     });
-    return _opening!;
+    _opening = tracked;
+    return tracked;
   }
 
   /// Retries opening the session after a failure, publishing any new failure to [error].
@@ -363,11 +364,16 @@ final class AISessionController extends ChangeNotifier {
       ..add(session.conversation.stream.listen((_) => _syncDerivedState()))
       ..add(
         session.approvals.stream.listen((approvals) {
-          _batchUpdate(() => _set(_pendingApprovals, List.unmodifiable(approvals)));
+          _batchUpdate(
+            () => _set(_pendingApprovals, List<ToolApprovalRequest>.unmodifiable(approvals)),
+          );
         }),
       );
     _sessionFailure = session.failure.value;
-    _batchUpdate(() => _set(_pendingApprovals, List.unmodifiable(session.approvals.value)));
+    _batchUpdate(
+      () =>
+          _set(_pendingApprovals, List<ToolApprovalRequest>.unmodifiable(session.approvals.value)),
+    );
   }
 
   void _cancelSessionSubscriptions() {
@@ -540,7 +546,7 @@ final class AISessionController extends ChangeNotifier {
         if (_set(_isOpening, false)) changed = true;
         if (_set(_isConnected, false)) changed = true;
         if (_set(_isReconnecting, false)) changed = true;
-        if (_set(_pendingApprovals, const [])) changed = true;
+        if (_set(_pendingApprovals, const <ToolApprovalRequest>[])) changed = true;
         return changed;
       });
     }
@@ -646,7 +652,13 @@ final class _DeferredAgentTransport with AIConversationTransport<AgentMessage> {
 
       if (encoded.failed.isNotEmpty) {
         _controller._restoreDraft(request, without: encoded.failed);
-        final names = encoded.failed.map((file) => file.name).join(', ');
+        final names = encoded.failed
+            .map(
+              (file) => file.name.isNotEmpty
+                  ? file.name
+                  : (file.path.isNotEmpty ? file.path : 'attachment'),
+            )
+            .join(', ');
         _controller
           .._actionError = ConfigurationException(
             'Could not read $names as a photo. Send again without it.',

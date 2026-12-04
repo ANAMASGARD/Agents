@@ -141,13 +141,14 @@ final class AIVoiceController extends ChangeNotifier {
     if (_starting case final inFlight?) return inFlight;
     if (_voice?.call.value != null) return Future<void>.value();
 
-    final future = _runStart(camera: camera, facing: facing);
-    _starting = future.whenComplete(() {
-      if (identical(_starting, future)) {
+    late final Future<void> tracked;
+    tracked = _runStart(camera: camera, facing: facing).whenComplete(() {
+      if (identical(_starting, tracked)) {
         _starting = null;
       }
     });
-    return _starting!;
+    _starting = tracked;
+    return tracked;
   }
 
   Future<void> _runStart({required bool camera, required CameraFacing facing}) async {
@@ -304,20 +305,21 @@ final class AIVoiceController extends ChangeNotifier {
     _agentError = null;
     _resetState();
 
-    final stopFuture = _performStop(
+    late final Future<void> tracked;
+    tracked = _performStop(
       endSession: endSession,
       previousStop: previousStop,
       creating: creating,
       voice: voice,
       session: session,
       generation: generation,
-    );
-    _stopping = stopFuture.whenComplete(() {
-      if (identical(_stopping, stopFuture)) {
+    ).whenComplete(() {
+      if (identical(_stopping, tracked)) {
         _stopping = null;
       }
     });
-    return _stopping!;
+    _stopping = tracked;
+    return tracked;
   }
 
   Future<void> _performStop({
