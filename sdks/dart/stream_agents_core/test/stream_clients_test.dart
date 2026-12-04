@@ -319,10 +319,8 @@ void main() {
           open: trackedOpen,
           disconnect: slowDisconnect,
         );
-        expect(
-          (jane.user, john.connected, overlapped, connected),
-          ('jane', false, false, {'jane'}),
-        );
+        expect((jane.user, john.connected, overlapped), ('jane', false, false));
+        expect(connected, {'jane'});
 
         // Another user's client also waits for an in-flight agents.disconnect() before opening.
         connected.clear();
@@ -358,7 +356,8 @@ void main() {
         skipped.setUser(const StreamUser(id: 'bob'), token: () async => 'token-for-bob');
         final bob = await skipped.shared('chat', open: recordingOpen, disconnect: slowDisconnect);
         await janeWaiting;
-        expect((bob.user, opened), ('bob', ['john', 'bob']));
+        expect(bob.user, 'bob');
+        expect(opened, ['john', 'bob']);
 
         // A session waiting while clients are disconnected is rejected and the built peer closed.
         final discPeers = _Peers();

@@ -2267,7 +2267,7 @@ void main() {
             router.holdUpgrades = release.future;
             first.drop();
             await until(() => !chat.isConnected.value);
-            expect((chat.failure.value, chat.state), (null, ConversationState.idle));
+            expect((chat.failure.value, chat.state), (null, ConversationState.responding));
 
             release.complete();
             final second = await router.socket(1);
