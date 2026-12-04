@@ -2,9 +2,9 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:stream_agents_core/stream_agents_core.dart';
 import 'package:stream_agents/src/rtc/rtc.dart';
 import 'package:stream_agents/src/state/state.dart';
+import 'package:stream_agents_core/stream_agents_core.dart';
 import 'package:stream_chat_flutter_ai/stream_chat_flutter_ai.dart';
 
 import 'support/fake_router.dart';
@@ -28,102 +28,93 @@ void main() {
       await router.close();
     });
 
-    test(
-      'standalone start opens voice session, captures unified failure, and leave closes it',
-      () async {
-        final controller = AIVoiceController.standalone(agents: agents, agent: 'voice-agent');
-        addTearDown(controller.dispose);
-
-        expect(
-          controller.presence.value,
-          const VoicePresence(agentState: AIVoiceAgentState.idle, statusLabel: ''),
-        );
-        expect(controller.isStarting.value, isFalse);
-        expect(controller.isJoined.value, isFalse);
-
-        // Mute before start is preserved and applied to the VoiceSession.
-        await controller.setMuted(true);
-        expect(controller.isMuted.value, isTrue);
-
-        // Without an API key / StreamVideo client, join fails into unified failure rather than throwing.
-        await controller.start();
-
-        expect(router.createdBodies.single['agent'], 'voice-agent');
-        expect(router.createdBodies.single['start_voice'], isTrue);
-        expect(controller.isStarting.value, isFalse);
-        expect(controller.voiceSession, isNotNull);
-        expect(controller.isMuted.value, isTrue);
-        expect(controller.failure.value, isA<ConfigurationException>());
-
-        // Leaving standalone controller closes its owned session and resets state.
-        await controller.leave();
-        await waitUntil(() => router.commands.any((c) => c['type'] == 'close'));
-
-        expect(controller.voiceSession, isNull);
-        expect(controller.failure.value, isNull);
-        expect(
-          controller.presence.value,
-          const VoicePresence(agentState: AIVoiceAgentState.idle, statusLabel: ''),
-        );
-      },
-    );
-
-    test('captures open/start errors into unified failure without throwing', () async {
+    test('standalone start/leave lifecycle and open/start error capture into failure', () async {
+      // Open/start router errors are captured into unified failure without throwing.
       router.failCreate = true;
-      final controller = AIVoiceController.standalone(agents: agents);
+      final failing = AIVoiceController.standalone(agents: agents);
+      addTearDown(failing.dispose);
+
+      await failing.start();
+
+      expect(failing.isStarting.value, isFalse);
+      expect(failing.failure.value, isA<RouterException>());
+      expect(
+        failing.presence.value,
+        const VoicePresence(agentState: AIVoiceAgentState.idle, statusLabel: ''),
+      );
+
+      router.failCreate = false;
+
+      // Standalone start preserves pre-start mute, captures join config failure, and leave closes.
+      final controller = AIVoiceController.standalone(agents: agents, agent: 'voice-agent');
       addTearDown(controller.dispose);
+
+      expect(
+        controller.presence.value,
+        const VoicePresence(agentState: AIVoiceAgentState.idle, statusLabel: ''),
+      );
+      expect(controller.isStarting.value, isFalse);
+      expect(controller.isJoined.value, isFalse);
+
+      await controller.setMuted(true);
+      expect(controller.isMuted.value, isTrue);
 
       await controller.start();
 
+      expect(router.createdBodies.single['agent'], 'voice-agent');
+      expect(router.createdBodies.single['start_voice'], isTrue);
       expect(controller.isStarting.value, isFalse);
-      expect(controller.failure.value, isA<RouterException>());
+      expect(controller.voiceSession, isNotNull);
+      expect(controller.isMuted.value, isTrue);
+      expect(controller.failure.value, isA<ConfigurationException>());
+
+      // Leaving standalone controller closes its owned session and resets state.
+      await controller.leave();
+      await waitUntil(() => router.commands.any((c) => c['type'] == 'close'));
+
+      expect(controller.voiceSession, isNull);
+      expect(controller.failure.value, isNull);
       expect(
         controller.presence.value,
         const VoicePresence(agentState: AIVoiceAgentState.idle, statusLabel: ''),
       );
     });
 
-    test('serializes leave before subsequent start on attached session', () async {
-      final chat = await agents.chat();
-      addTearDown(chat.close);
+    test(
+      'attached session serializes leave before subsequent start and end() closes chat',
+      () async {
+        final chat = await agents.chat();
+        // ignore: invalid_use_of_internal_member
+        final controller = AIVoiceController.attached(openSession: () async => chat);
+        addTearDown(controller.dispose);
 
-      // ignore: invalid_use_of_internal_member
-      final controller = AIVoiceController.attached(openSession: () async => chat);
-      addTearDown(controller.dispose);
+        await controller.start();
+        expect(router.voiceStartedIds, ['s1']);
 
-      await controller.start();
-      expect(router.voiceStartedIds, ['s1']);
+        // Hold stopVoice behind a gate, trigger leave, and immediately call start again.
+        final gate = router.stopVoiceGate = Completer<void>();
+        final leaving = controller.leave();
+        final restarting = controller.start();
+        await pumpEventQueue();
 
-      // Hold stopVoice behind a gate, trigger leave, and immediately call start again.
-      final gate = router.stopVoiceGate = Completer<void>();
-      final leaving = controller.leave();
-      final restarting = controller.start();
-      await pumpEventQueue();
+        // Second startVoice must NOT fire until the in-flight leave completes.
+        expect(router.voiceStartedIds, hasLength(1));
 
-      // Second startVoice must NOT fire until the in-flight leave completes.
-      expect(router.voiceStartedIds, hasLength(1));
+        gate.complete();
+        await Future.wait([leaving, restarting]);
+        router.stopVoiceGate = null;
 
-      gate.complete();
-      await Future.wait([leaving, restarting]);
+        expect(router.voiceStoppedIds, ['s1']);
+        expect(router.voiceStartedIds, ['s1', 's1']);
+        // Leaving kept the underlying chat session connected.
+        expect(chat.isConnected.value, isTrue);
 
-      expect(router.voiceStoppedIds, ['s1']);
-      expect(router.voiceStartedIds, ['s1', 's1']);
-      // Leaving kept the underlying chat session connected.
-      expect(chat.isConnected.value, isTrue);
-    });
-
-    test('attached end() closes the underlying chat session', () async {
-      final chat = await agents.chat();
-      // ignore: invalid_use_of_internal_member
-      final controller = AIVoiceController.attached(openSession: () async => chat);
-      addTearDown(controller.dispose);
-
-      await controller.start();
-      await controller.end();
-
-      await waitUntil(() => router.commands.any((c) => c['type'] == 'close'));
-      expect(chat.isConnected.value, isFalse);
-    });
+        // Calling end() on an attached controller closes the underlying chat session.
+        await controller.end();
+        await waitUntil(() => router.commands.any((c) => c['type'] == 'close'));
+        expect(chat.isConnected.value, isFalse);
+      },
+    );
 
     test(
       'maps AgentEventKind.error to ReportedException and auto-clears on heard/responding/spoke',
@@ -181,128 +172,118 @@ void main() {
       },
     );
 
-    test('tracks liveUITurn only for agent turns with UI created after voice started', () async {
-      final chat = await agents.chat();
-      addTearDown(chat.close);
+    test(
+      'tracks post-voice liveUITurn and handles tool approvals (approve, decline, failed)',
+      () async {
+        final tool = AgentTool(
+          name: 'book_flight',
+          description: 'Book a flight',
+          approval: const ToolApproval(title: 'Book flight?'),
+          run: (_) async => 'booked',
+        );
+        final chat = await agents.chat(SessionOptions(tools: [tool]));
+        addTearDown(chat.close);
 
-      // Emit a UI turn BEFORE voice starts.
-      router.latestSocket
-        ..send({'type': 'responding', 'turn_id': 'pre-voice-turn'})
-        ..send({
-          'type': 'ui_completed',
-          'turn_id': 'pre-voice-turn',
-          'format': 'openui',
-          'content': 'root = Card("Before")',
+        // Emit a UI turn BEFORE voice starts.
+        router.latestSocket
+          ..send({'type': 'responding', 'turn_id': 'pre-voice-turn'})
+          ..send({
+            'type': 'ui_completed',
+            'turn_id': 'pre-voice-turn',
+            'format': 'openui',
+            'content': 'root = Card("Before")',
+          });
+        await waitUntil(() => chat.turns.any((t) => t.id == 'pre-voice-turn' && t.ui != null));
+
+        // ignore: invalid_use_of_internal_member
+        final controller = AIVoiceController.attached(openSession: () async => chat);
+        addTearDown(controller.dispose);
+
+        await controller.start();
+        expect(controller.liveUITurn.value, isNull);
+
+        // Emit a new UI turn AFTER voice started.
+        router.latestSocket
+          ..send({'type': 'responding', 'turn_id': 'voice-turn-1'})
+          ..send({
+            'type': 'ui_completed',
+            'turn_id': 'voice-turn-1',
+            'format': 'openui',
+            'content': 'root = Card("During voice")',
+          });
+        await waitUntil(() => controller.liveUITurn.value?.id == 'voice-turn-1');
+        expect(controller.liveUITurn.value?.ui?.content, 'root = Card("During voice")');
+
+        // First approval request -> approve.
+        router.latestSocket.send({
+          'type': 'tool_call',
+          'id': 'call-approve',
+          'name': 'book_flight',
+          'arguments': '{}',
+          'run': true,
         });
-      await waitUntil(() => chat.turns.any((t) => t.id == 'pre-voice-turn' && t.ui != null));
+        await waitUntil(() => controller.pendingApproval.value?.id == 'call-approve');
+        expect(controller.approvalState.value, const AIToolApprovalIdle());
 
-      // ignore: invalid_use_of_internal_member
-      final controller = AIVoiceController.attached(openSession: () async => chat);
-      addTearDown(controller.dispose);
+        await controller.approve(controller.pendingApproval.value!);
+        await waitUntil(
+          () => router.commands.any(
+            (c) => c['type'] == 'tool_approval' && c['tool_call_id'] == 'call-approve',
+          ),
+        );
+        expect(controller.pendingApproval.value, isNull);
+        expect(controller.approvalState.value, const AIToolApprovalIdle());
 
-      await controller.start();
-      expect(controller.liveUITurn.value, isNull);
-
-      // Emit a new UI turn AFTER voice started.
-      router.latestSocket
-        ..send({'type': 'responding', 'turn_id': 'voice-turn-1'})
-        ..send({
-          'type': 'ui_completed',
-          'turn_id': 'voice-turn-1',
-          'format': 'openui',
-          'content': 'root = Card("During voice")',
+        // Second approval request -> decline with summary.
+        router.latestSocket.send({
+          'type': 'tool_call',
+          'id': 'call-decline',
+          'name': 'book_flight',
+          'arguments': '{}',
+          'run': true,
         });
-      await waitUntil(() => controller.liveUITurn.value?.id == 'voice-turn-1');
-      expect(controller.liveUITurn.value?.ui?.content, 'root = Card("During voice")');
+        await waitUntil(() => controller.pendingApproval.value?.id == 'call-decline');
 
-      await controller.leave();
-      expect(controller.liveUITurn.value, isNull);
-    });
+        await controller.decline(controller.pendingApproval.value!, summary: 'Too expensive');
+        await waitUntil(
+          () => router.commands.any(
+            (c) =>
+                c['type'] == 'tool_approval' &&
+                c['tool_call_id'] == 'call-decline' &&
+                c['allowed'] == false &&
+                c['summary'] == 'Too expensive',
+          ),
+        );
+        expect(controller.pendingApproval.value, isNull);
 
-    test('handles tool approvals: approve, decline, and failed decision state', () async {
-      final tool = AgentTool(
-        name: 'book_flight',
-        description: 'Book a flight',
-        approval: const ToolApproval(title: 'Book flight?'),
-        run: (_) async => 'booked',
-      );
-      final chat = await agents.chat(SessionOptions(tools: [tool]));
-      addTearDown(chat.close);
+        // Third approval request while socket is dropped -> AIToolApprovalFailed.
+        router.latestSocket.send({
+          'type': 'tool_call',
+          'id': 'call-fail',
+          'name': 'book_flight',
+          'arguments': '{}',
+          'run': true,
+        });
+        await waitUntil(() => controller.pendingApproval.value?.id == 'call-fail');
 
-      // ignore: invalid_use_of_internal_member
-      final controller = AIVoiceController.attached(openSession: () async => chat);
-      addTearDown(controller.dispose);
+        router.socketGate = Completer<void>();
+        await router.latestSocket.drop();
+        await waitUntil(() => !chat.isConnected.value);
 
-      await controller.start();
+        await controller.approve(controller.pendingApproval.value!);
+        expect(
+          controller.approvalState.value,
+          isA<AIToolApprovalFailed>().having(
+            (s) => s.decision,
+            'decision',
+            AIToolApprovalDecision.allowed,
+          ),
+        );
 
-      // First approval request -> approve.
-      router.latestSocket.send({
-        'type': 'tool_call',
-        'id': 'call-approve',
-        'name': 'book_flight',
-        'arguments': '{}',
-        'run': true,
-      });
-      await waitUntil(() => controller.pendingApproval.value?.id == 'call-approve');
-      expect(controller.approvalState.value, const AIToolApprovalIdle());
-
-      await controller.approve(controller.pendingApproval.value!);
-      await waitUntil(
-        () => router.commands.any(
-          (c) => c['type'] == 'tool_approval' && c['tool_call_id'] == 'call-approve',
-        ),
-      );
-      expect(controller.pendingApproval.value, isNull);
-      expect(controller.approvalState.value, const AIToolApprovalIdle());
-
-      // Second approval request -> decline with summary.
-      router.latestSocket.send({
-        'type': 'tool_call',
-        'id': 'call-decline',
-        'name': 'book_flight',
-        'arguments': '{}',
-        'run': true,
-      });
-      await waitUntil(() => controller.pendingApproval.value?.id == 'call-decline');
-
-      await controller.decline(controller.pendingApproval.value!, summary: 'Too expensive');
-      await waitUntil(
-        () => router.commands.any(
-          (c) =>
-              c['type'] == 'tool_approval' &&
-              c['tool_call_id'] == 'call-decline' &&
-              c['allowed'] == false &&
-              c['summary'] == 'Too expensive',
-        ),
-      );
-      expect(controller.pendingApproval.value, isNull);
-
-      // Third approval request while socket is dropped -> AIToolApprovalFailed.
-      router.latestSocket.send({
-        'type': 'tool_call',
-        'id': 'call-fail',
-        'name': 'book_flight',
-        'arguments': '{}',
-        'run': true,
-      });
-      await waitUntil(() => controller.pendingApproval.value?.id == 'call-fail');
-
-      router.socketGate = Completer<void>();
-      await router.latestSocket.drop();
-      await waitUntil(() => !chat.isConnected.value);
-
-      await controller.approve(controller.pendingApproval.value!);
-      expect(
-        controller.approvalState.value,
-        isA<AIToolApprovalFailed>().having(
-          (s) => s.decision,
-          'decision',
-          AIToolApprovalDecision.allowed,
-        ),
-      );
-
-      router.socketGate!.complete();
-      await controller.leave();
-    });
+        router.socketGate!.complete();
+        await controller.leave();
+        expect(controller.liveUITurn.value, isNull);
+      },
+    );
   });
 }

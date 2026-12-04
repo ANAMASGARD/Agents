@@ -4,9 +4,9 @@ import 'dart:io';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:stream_agents_core/stream_agents_core.dart';
 import 'package:stream_agents/src/state/state.dart';
 import 'package:stream_agents/src/ui/ui.dart';
+import 'package:stream_agents_core/stream_agents_core.dart';
 
 import 'support/fake_router.dart';
 
@@ -88,111 +88,82 @@ void main() {
       },
     );
 
-    testWidgets('shows errorBuilder and retries open when session open fails', (tester) async {
-      late UiTestRouter router;
-      late StreamAgents agents;
-      late AISessionController controller;
+    testWidgets(
+      'shows errorBuilder with retry and reconnectingBuilder across socket drop and restore',
+      (tester) async {
+        late UiTestRouter router;
+        late StreamAgents agents;
+        late AISessionController controller;
 
-      await tester.runAsync(() async {
-        router = await UiTestRouter.start()
-          ..failGet = true;
-        agents = StreamAgents(url: router.url, customerId: 'acme')
-          ..setUser(const StreamUser(id: 'ada'), token: () async => 'token');
-        controller = AISessionController(agents: agents, sessionId: 'existing-1');
-        await waitUntil(() => controller.error.value != null);
-      });
+        await tester.runAsync(() async {
+          router = await UiTestRouter.start()
+            ..failGet = true;
+          agents = StreamAgents(url: router.url, customerId: 'acme')
+            ..setUser(const StreamUser(id: 'ada'), token: () async => 'token');
+          controller = AISessionController(agents: agents, sessionId: 'existing-1');
+          await waitUntil(() => controller.error.value != null);
+        });
 
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: AgentChatView(
-              controller: controller,
-              errorBuilder: (_, error, retry) => Row(
-                children: [
-                  Expanded(child: Text('CustomError:${error.message}')),
-                  TextButton(onPressed: retry, child: const Text('RetryNow')),
-                ],
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: AgentChatView(
+                controller: controller,
+                errorBuilder: (_, error, retry) => Row(
+                  children: [
+                    Expanded(child: Text('CustomError:${error.message}')),
+                    TextButton(onPressed: retry, child: const Text('RetryNow')),
+                  ],
+                ),
+                reconnectingBuilder: (_, _) => const Text('ReconnectingCustom'),
               ),
             ),
           ),
-        ),
-      );
-      await tester.pump();
+        );
+        await tester.pump();
 
-      expect(find.textContaining('CustomError:'), findsOneWidget);
-      expect(find.text('RetryNow'), findsOneWidget);
+        expect(find.textContaining('CustomError:'), findsOneWidget);
+        expect(find.text('RetryNow'), findsOneWidget);
+        expect(find.text('ReconnectingCustom'), findsNothing);
 
-      // Allow router to succeed and tap RetryNow.
-      router.failGet = false;
-      await tester.tap(find.text('RetryNow'));
-      await tester.pump();
-      await pumpUntil(tester, () => controller.isConnected.value && controller.error.value == null);
-      await tester.pump();
+        // Allow router to succeed and tap RetryNow.
+        router.failGet = false;
+        await tester.tap(find.text('RetryNow'));
+        await tester.pump();
+        await pumpUntil(
+          tester,
+          () => controller.isConnected.value && controller.error.value == null,
+        );
+        await tester.pump();
 
-      expect(find.textContaining('CustomError:'), findsNothing);
+        expect(find.textContaining('CustomError:'), findsNothing);
+        expect(find.text('ReconnectingCustom'), findsNothing);
 
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.runAsync(() async {
-        await controller.close();
-        controller.dispose();
-        agents.close();
-        await router.close();
-      });
-    });
+        // Hold reconnect behind a gate and drop socket so controller enters reconnecting state.
+        final gate = router.socketGate = Completer<void>();
+        await tester.runAsync(() async {
+          await router.latestSocket.drop();
+          await waitUntil(() => controller.isReconnecting.value);
+        });
+        await tester.pump();
+        expect(find.text('ReconnectingCustom'), findsOneWidget);
 
-    testWidgets('shows reconnectingBuilder when session socket drops and hides when restored', (
-      tester,
-    ) async {
-      late UiTestRouter router;
-      late StreamAgents agents;
-      late AISessionController controller;
+        // Release gate and wait for reconnection.
+        gate.complete();
+        await tester.runAsync(() async {
+          await waitUntil(() => controller.isConnected.value && !controller.isReconnecting.value);
+        });
+        await tester.pump();
+        expect(find.text('ReconnectingCustom'), findsNothing);
 
-      await tester.runAsync(() async {
-        router = await UiTestRouter.start();
-        agents = StreamAgents(url: router.url, customerId: 'acme')
-          ..setUser(const StreamUser(id: 'ada'), token: () async => 'token');
-        controller = AISessionController(agents: agents, lazy: false);
-        await controller.open();
-      });
-
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: AgentChatView(
-              controller: controller,
-              reconnectingBuilder: (_, _) => const Text('ReconnectingCustom'),
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
-      expect(find.text('ReconnectingCustom'), findsNothing);
-
-      // Hold reconnect behind a gate and drop socket so controller enters reconnecting state.
-      final gate = router.socketGate = Completer<void>();
-      await tester.runAsync(() async {
-        await router.latestSocket.drop();
-        await waitUntil(() => controller.isReconnecting.value);
-      });
-      await tester.pump();
-
-      expect(find.text('ReconnectingCustom'), findsOneWidget);
-
-      // Release gate and wait for reconnection.
-      gate.complete();
-      await tester.runAsync(() async {
-        await waitUntil(() => controller.isConnected.value && !controller.isReconnecting.value);
-      });
-      await tester.pump();
-      expect(find.text('ReconnectingCustom'), findsNothing);
-
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.runAsync(() async {
-        await controller.close();
-        controller.dispose();
-        agents.close();
-        await router.close();
-      });
-    });
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() async {
+          await controller.close();
+          controller.dispose();
+          agents.close();
+          await router.close();
+        });
+      },
+    );
   });
 }
