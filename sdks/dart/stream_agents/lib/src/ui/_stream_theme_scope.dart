@@ -19,12 +19,7 @@ class EnsureStreamTheme extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     if (theme.extension<StreamTheme>() != null) return child;
-    final materialStyle = theme.textTheme.bodyMedium;
-    final streamTheme = StreamTheme(
-      brightness: theme.brightness,
-      fontFamily: materialStyle?.fontFamily,
-      fontFamilyFallback: materialStyle?.fontFamilyFallback,
-    );
+    final streamTheme = StreamTheme(brightness: theme.brightness);
     return Theme(
       data: theme.copyWith(extensions: [...theme.extensions.values, streamTheme]),
       child: child,
