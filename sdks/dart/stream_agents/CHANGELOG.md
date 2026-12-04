@@ -107,6 +107,13 @@
   join after `leave` or `end` or once the session ended each set `VoiceState.failure` to a
   `ConfigurationException`. `join` threw a `StateError` or an `ArgumentError` for the first
   ones, and published a `StateError` for the last.
+- `LiveUI.overlay` returns the custom data of each reply that shows the socket's UI, by message
+  id (`Map<String, Map<String, Object?>>`), rather than the messages with `ai_ui` copied in. A
+  message missing from it shows its own. Show each message as
+  `message.copyWith(extraData: live[message.id] ?? message.extraData)`, where
+  `live = liveUI.overlay(messages)`. While neither a message nor its turn's UI changes, its
+  custom data is the same map, so what you built from a reply can be kept while its map is
+  identical.
 
 🔄 Changed
 
@@ -175,6 +182,9 @@
 - A tool that threw an `AgentsException`, such as a `RouterException` from a call it made, told
   the model its `toString()`, "RouterException: the router answered 503: …". The model is now told
   its `message`, "the router answered 503: …".
+- `LiveUI.overlay` showed a turn's UI that had no content, such as one whose `ui_completed`
+  carried none, blanking the card of a reply still being written. A reply now keeps its own
+  text and UI until its turn's UI has content.
 
 ## 0.8.0
 
