@@ -21,15 +21,11 @@ class Example extends StatefulWidget {
 
 class _ExampleState extends State<Example> {
   late final _agents = StreamAgents(
-    url: Uri.parse(
-      const String.fromEnvironment('ROUTER_URL', defaultValue: 'http://localhost:8080'),
-    ),
-    customerId: 'examples',
     apiKey: const String.fromEnvironment('STREAM_API_KEY'),
     user: const StreamUser(id: 'demo-caller'),
     token: () async => const String.fromEnvironment('STREAM_TOKEN'),
   );
-  late final _session = AISessionController(agents: _agents, agent: 'swift_demo');
+  late final _session = AISessionController(agents: _agents);
 
   void _openVoice() {
     unawaited(_session.voice.start());
