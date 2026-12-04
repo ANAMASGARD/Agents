@@ -5,7 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
 import 'package:stream_chat_flutter_ai/stream_chat_flutter_ai.dart';
-import 'package:stream_agents/src/core/core.dart';
+import 'package:stream_agents_core/stream_agents_core.dart';
 
 import 'transfer_stub.dart' if (dart.library.isolate) 'transfer_io.dart';
 

@@ -3,12 +3,13 @@ import 'dart:convert';
 import 'package:stream_chat/stream_chat.dart' as stream;
 import 'package:test/test.dart';
 import 'package:stream_agents/src/chat/chat.dart';
-import 'package:stream_agents/src/core/core.dart';
+import 'package:stream_agents_core/stream_agents_core.dart';
 
 void main() {
   late StreamAgents agents;
 
   AgentSession sessionOf(StreamAgents agents, {String conversationId = 'messaging:s1'}) =>
+      // ignore: invalid_use_of_internal_member
       AgentSession(
         Session(
           id: 's1',
@@ -107,6 +108,7 @@ void main() {
     late AgentSession session;
 
     setUp(() {
+      // ignore: invalid_use_of_internal_member
       session = AgentSession(
         Session(
           id: 's1',

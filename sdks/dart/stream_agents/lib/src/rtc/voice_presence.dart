@@ -1,4 +1,4 @@
-import 'package:stream_agents/src/core/core.dart';
+import 'package:stream_agents_core/stream_agents_core.dart';
 import 'package:stream_chat_flutter_ai/stream_chat_flutter_ai.dart';
 
 import 'voice_speaker.dart';
@@ -6,6 +6,7 @@ import 'voice_speaker.dart';
 /// Combined voice call presence: what Stream Chat's voice indicator should show, a human-readable
 /// status label, who is currently speaking (with audio level), and any active skills.
 final class VoicePresence {
+  /// Creates a voice presence snapshot from [agentState], [statusLabel], and optional [speaker].
   const VoicePresence({
     required this.agentState,
     required this.statusLabel,

@@ -1,8 +1,9 @@
-import 'package:stream_agents/src/core/core.dart';
+import 'package:stream_agents_core/stream_agents_core.dart';
 
 /// What a closed caption says, whether the local user said it, and whether it should still be
 /// shown.
 final class VoiceCaption {
+  /// Creates a closed caption showing [text] for the user or agent.
   const VoiceCaption({required this.text, required this.isUser, this.isVisible = true});
 
   /// The sentence currently being shown.
@@ -36,6 +37,7 @@ final class VoiceCaption {
 /// voice, counting the time its audio is heard, rather than as they arrive. What the user said
 /// appears once it has been transcribed.
 final class VoiceCaptionTracker {
+  /// Creates a caption tracker using [elapsed] as its clock, defaulting to a monotonic stopwatch.
   VoiceCaptionTracker({Duration Function()? elapsed}) : _elapsed = elapsed ?? _defaultClock() {
     _lastNow = _elapsed();
   }

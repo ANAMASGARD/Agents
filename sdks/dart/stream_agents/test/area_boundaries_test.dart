@@ -1,23 +1,22 @@
-// core, chat and rtc are kept apart inside the package: each area is self-contained under
-// lib/src/<area> and test/<area>, core uses Flutter only to watch the app and the network, and
-// the only way in from another area is its barrel. These tests keep that true: they read the
-// directives of every file under lib/ and test/ and fail on one that reaches where it should not.
+// chat, flutter, rtc, state and ui are kept apart inside the package: each area is self-contained
+// under lib/src/<area> and test/<area>, and the only way in from another area is its barrel.
+// These tests keep that true: they read the directives of every file under lib/ and test/ and
+// fail on one that reaches where it should not.
 import 'dart:io';
 
 import 'package:test/test.dart';
 
-const _areas = ['core', 'chat', 'flutter', 'rtc', 'state', 'ui'];
+const _areas = ['chat', 'flutter', 'rtc', 'state', 'ui'];
 
-/// What each area may import from another: core nothing; chat, flutter and rtc core's barrel;
-/// state coordinates core, chat, flutter and rtc through their barrels; ui builds Flutter widgets
-/// on top of core, chat, flutter, rtc and state.
+/// What each area may import from another: chat, flutter and rtc nothing from siblings; state
+/// coordinates chat, flutter and rtc through their barrels; ui builds Flutter widgets on top of
+/// chat, flutter, rtc and state. All areas may import `package:stream_agents_core`.
 const _reaches = {
-  'core': <String>[],
-  'chat': ['core'],
-  'flutter': ['core'],
-  'rtc': ['core'],
-  'state': ['core', 'chat', 'flutter', 'rtc'],
-  'ui': ['core', 'chat', 'flutter', 'rtc', 'state'],
+  'chat': <String>[],
+  'flutter': <String>[],
+  'rtc': <String>[],
+  'state': ['chat', 'flutter', 'rtc'],
+  'ui': ['chat', 'flutter', 'rtc', 'state'],
 };
 
 /// The third-party packages only the areas listing them use. A package in no list is shared.
@@ -28,35 +27,6 @@ const _owned = {
   'state': ['stream_video_flutter'],
   'ui': ['stream_video_flutter'],
 };
-
-/// What a pure-Dart area may import besides its own files: the libraries every platform has, a
-/// browser included, and the packages that pick the platform themselves. A list of what is
-/// allowed rather than of what is not, so a dependency added for rtc, or a Flutter plugin,
-/// cannot slip in.
-const _portable = [
-  'dart:async',
-  'dart:collection',
-  'dart:convert',
-  'dart:math',
-  'dart:typed_data',
-  'package:http/',
-  'package:meta/',
-  'package:web_socket/',
-];
-
-/// What each area kept to a list may import besides its own files.
-const _pureDart = {'core': _portable};
-
-/// Per-file allowlist exceptions (empty: `core` is strictly pure Dart).
-const _perFile = <String, List<String>>{};
-
-/// What a pure-Dart area's tests keep out, so they would run without Flutter: Flutter itself,
-/// and the public library, which brings rtc and Stream Video with it.
-const _notInPureTests = [
-  'package:flutter/',
-  'package:flutter_test/',
-  'package:stream_agents/stream_agents.dart',
-];
 
 /// One directive, across lines, up to its semicolon: every quoted URI in it counts, so a
 /// conditional import's alternatives are read too.
@@ -104,10 +74,10 @@ void main() {
     expect(stray, isEmpty);
   });
 
-  test('the public library exports the area barrels and nothing else', () {
+  test('the public library exports stream_agents_core and the area barrels and nothing else', () {
     expect(_directives('lib/')['lib/stream_agents.dart'], [
+      'package:stream_agents_core/stream_agents_core.dart',
       'src/chat/chat.dart',
-      'src/core/core.dart',
       'src/flutter/flutter.dart',
       'src/rtc/rtc.dart',
       'src/state/state.dart',
@@ -153,20 +123,6 @@ void main() {
         ];
         expect(wrong, isEmpty);
       });
-
-      if (_pureDart[area] case final allowed?) {
-        test('imports only what it is allowed', () {
-          final wrong = [
-            for (final MapEntry(key: path, value: uris) in files.entries)
-              for (final uri in uris)
-                if (uri.contains(':') &&
-                    !allowed.any(uri.startsWith) &&
-                    !(_perFile[path] ?? const []).any(uri.startsWith))
-                  '$path: $uri',
-          ];
-          expect(wrong, isEmpty);
-        });
-      }
     });
 
     group('test/$area', () {
@@ -198,17 +154,6 @@ void main() {
         ];
         expect(wrong, isEmpty);
       });
-
-      if (_pureDart.containsKey(area)) {
-        test('runs without Flutter', () {
-          final wrong = [
-            for (final MapEntry(key: path, value: uris) in files.entries)
-              for (final uri in uris)
-                if (_notInPureTests.any(uri.startsWith)) '$path: $uri',
-          ];
-          expect(wrong, isEmpty);
-        });
-      }
     });
   }
 }

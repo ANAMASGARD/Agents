@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:stream_agents/src/core/core.dart';
+import 'package:stream_agents_core/internal.dart';
 import 'package:stream_agents/src/flutter/flutter.dart';
 
 void main() {

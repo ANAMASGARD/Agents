@@ -3,7 +3,7 @@ import 'dart:io';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:stream_agents/src/core/core.dart';
+import 'package:stream_agents_core/stream_agents_core.dart';
 import 'package:stream_agents/src/state/state.dart';
 import 'package:stream_agents/src/ui/ui.dart';
 import 'package:stream_chat_flutter_ai/stream_chat_flutter_ai.dart';

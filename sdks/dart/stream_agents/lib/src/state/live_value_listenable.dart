@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
-import 'package:stream_agents/src/core/core.dart';
+import 'package:stream_agents_core/stream_agents_core.dart';
 
 /// Adapts a pure-Dart [LiveValue] to Flutter's [ValueListenable] contract.
 extension LiveValueListenableExtension<T> on LiveValue<T> {

@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
-import 'package:stream_agents/src/core/core.dart';
+import 'package:stream_agents_core/stream_agents_core.dart';
 import 'package:stream_agents/src/state/state.dart';
 
 typedef _RequestHandler = Future<http.Response> Function(http.Request request);

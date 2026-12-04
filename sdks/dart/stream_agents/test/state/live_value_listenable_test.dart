@@ -2,7 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:stream_agents/src/core/core.dart';
+import 'package:stream_agents_core/internal.dart';
+import 'package:stream_agents_core/stream_agents_core.dart';
 import 'package:stream_agents/src/state/state.dart';
 
 /// A [LiveValue] wrapper that counts active stream subscriptions to verify leak-free lifecycle.

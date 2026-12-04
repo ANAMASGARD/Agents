@@ -1,5 +1,6 @@
 /// Who is speaking on a voice call, and how loudly.
 final class VoiceSpeaker {
+  /// Creates a speaker reading with [isUser] and audio [level].
   const VoiceSpeaker({required this.isUser, required this.level});
 
   /// Whether the local user is speaking (`true`) or the agent is (`false`).
@@ -25,6 +26,7 @@ final class VoiceSpeaker {
 /// counts once they have kept talking for [onset], and not while what is left of the agent's
 /// voice after echo cancellation could still be what the microphone hears ([echoTail]).
 final class VoiceSpeakerTracker {
+  /// Creates a speaker tracker using [elapsed] as its clock, defaulting to a monotonic stopwatch.
   VoiceSpeakerTracker({Duration Function()? elapsed}) : _elapsed = elapsed ?? _defaultClock();
 
   static Duration Function() _defaultClock() {

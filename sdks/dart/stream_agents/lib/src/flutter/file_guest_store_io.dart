@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:stream_agents/src/core/core.dart';
+import 'package:stream_agents_core/stream_agents_core.dart';
 
 /// A [GuestStore] backed by a UTF-8 file on `dart:io` platforms.
 ///
@@ -9,6 +9,7 @@ import 'package:stream_agents/src/core/core.dart';
 /// keystore-backed [GuestStore] (such as `flutter_secure_storage`) when persisting refresh
 /// secrets.
 final class FileGuestStore implements GuestStore {
+  /// Creates a file-backed [GuestStore] reading and writing [path].
   FileGuestStore(this.path);
 
   /// The path to the file where the guest credential payload is stored.
