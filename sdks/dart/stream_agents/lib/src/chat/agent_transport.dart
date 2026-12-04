@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:meta/meta.dart';
 import 'package:stream_chat/stream_chat.dart' as stream;
 import 'package:stream_chat_flutter_ai/stream_chat_flutter_ai.dart';
-import 'package:stream_agents/src/core/core.dart';
+import 'package:stream_agents_core/stream_agents_core.dart';
 
 import 'agent_message.dart';
 import 'photos.dart';
@@ -387,6 +387,7 @@ final class AgentTransport with AIConversationTransport<AgentMessage> {
     // A reply that fails ends with nothing written to the channel; only the socket says so, as an
     // error of the model's. Each handler runs as its event arrives, so none falls behind. A
     // session opened with `watch: false` has no socket, and so no events.
+    // ignore: invalid_use_of_internal_member
     if (session.isWatched) {
       _subscriptions
         ..add(session.on(AgentEventKind.error, _read))

@@ -1,7 +1,13 @@
 import 'package:stream_video_flutter/stream_video_flutter.dart' as video;
 
 /// Which camera lens a voice session uses.
-enum CameraFacing { front, back }
+enum CameraFacing {
+  /// The user-facing (selfie) camera lens.
+  front,
+
+  /// The rear-facing (environment) camera lens.
+  back,
+}
 
 /// Maps [facing] to Stream Video's [video.FacingMode].
 video.FacingMode facingModeOf(CameraFacing facing) => switch (facing) {

@@ -318,6 +318,7 @@ void main() {
       await voice.leave();
 
       await _until(() => router.sockets.single.closeCode != null);
+      // ignore: invalid_use_of_internal_member
       expect((voice.session.hasStopped, voice.session.failure.value), (true, null));
     });
 

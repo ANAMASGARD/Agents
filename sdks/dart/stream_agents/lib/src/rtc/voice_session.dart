@@ -1,7 +1,11 @@
+// Sibling Flutter package bridging internal hooks in stream_agents_core.
+// ignore_for_file: invalid_use_of_internal_member
+
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:stream_agents/src/core/core.dart';
+import 'package:stream_agents_core/internal.dart';
+import 'package:stream_agents_core/stream_agents_core.dart';
 import 'package:stream_chat_flutter_ai/stream_chat_flutter_ai.dart';
 import 'package:stream_video_flutter/stream_video_flutter.dart' as video;
 
@@ -802,7 +806,6 @@ final class VoiceSession {
       },
       disconnect: (client) => client.dispose(),
     );
-    // ignore: invalid_use_of_internal_member
     backend.checkConnectedAs('video', client.currentUser.id, 'call');
     return client;
   }
@@ -814,13 +817,11 @@ final class VoiceSession {
     if (!identical(_call.value, call)) {
       return;
     }
-    // ignore: invalid_use_of_internal_member
     session.camera = _shots.look;
   }
 
   void _stopLooking() {
     _shots.stop();
-    // ignore: invalid_use_of_internal_member
     session.camera = null;
   }
 

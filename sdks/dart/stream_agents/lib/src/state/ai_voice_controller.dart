@@ -1,7 +1,10 @@
+// Sibling Flutter package bridging internal hooks in stream_agents_core.
+// ignore_for_file: invalid_use_of_internal_member
+
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:stream_agents/src/core/core.dart';
+import 'package:stream_agents_core/stream_agents_core.dart';
 import 'package:stream_agents/src/rtc/rtc.dart';
 import 'package:stream_chat_flutter_ai/stream_chat_flutter_ai.dart';
 import 'package:stream_video_flutter/stream_video_flutter.dart' as video;
@@ -306,18 +309,19 @@ final class AIVoiceController extends ChangeNotifier {
     _resetState();
 
     late final Future<void> tracked;
-    tracked = _performStop(
-      endSession: endSession,
-      previousStop: previousStop,
-      creating: creating,
-      voice: voice,
-      session: session,
-      generation: generation,
-    ).whenComplete(() {
-      if (identical(_stopping, tracked)) {
-        _stopping = null;
-      }
-    });
+    tracked =
+        _performStop(
+          endSession: endSession,
+          previousStop: previousStop,
+          creating: creating,
+          voice: voice,
+          session: session,
+          generation: generation,
+        ).whenComplete(() {
+          if (identical(_stopping, tracked)) {
+            _stopping = null;
+          }
+        });
     _stopping = tracked;
     return tracked;
   }

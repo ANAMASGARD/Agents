@@ -2,7 +2,7 @@ import 'dart:async';
 
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
-import 'package:stream_agents/src/core/core.dart';
+import 'package:stream_agents_core/stream_agents_core.dart';
 import 'package:stream_agents/src/state/state.dart';
 import 'package:stream_chat_flutter_ai/stream_chat_flutter_ai.dart';
 
@@ -103,6 +103,7 @@ class AgentChatView extends StatelessWidget {
     if (snapshot.error case final sessionError?) return sessionError;
     final conversationError = snapshot.conversation.error;
     if (conversationError == null) return null;
+    // ignore: invalid_use_of_internal_member
     return AgentsException.reporting(conversationError);
   }
 

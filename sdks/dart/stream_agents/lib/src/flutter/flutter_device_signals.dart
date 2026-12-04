@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
-import 'package:stream_agents/src/core/core.dart';
+import 'package:stream_agents_core/internal.dart';
 
 /// Registers Flutter's [AppAndNetwork] device signals if [deviceSignals] is still the pure-Dart
 /// [NoopDeviceSignals] default.

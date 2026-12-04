@@ -1,8 +1,11 @@
+// Sibling Flutter package bridging internal hooks in stream_agents_core.
+// ignore_for_file: invalid_use_of_internal_member
+
 import 'dart:convert';
 import 'dart:math';
 
 import 'package:stream_chat/stream_chat.dart' as stream;
-import 'package:stream_agents/src/core/core.dart';
+import 'package:stream_agents_core/stream_agents_core.dart';
 
 const _kind = 'chat';
 
@@ -45,7 +48,6 @@ extension SessionChat on AgentSession {
       disconnect: (client) => client.dispose(),
     );
     if (client.state.currentUser?.id case final connected?) {
-      // ignore: invalid_use_of_internal_member
       backend.checkConnectedAs('chat', connected, 'conversation');
     }
     return client.channel(cid.substring(0, colon), id: cid.substring(colon + 1));

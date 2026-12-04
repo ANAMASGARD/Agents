@@ -1,10 +1,11 @@
-import 'package:stream_agents/src/core/core.dart';
+import 'package:stream_agents_core/stream_agents_core.dart';
 
 /// Unsupported web stub for [FileGuestStore].
 ///
 /// File-based guest storage is only available on `dart:io` platforms. On web, use a
 /// browser-storage-backed [GuestStore] (or [MemoryGuestStore]) instead.
 final class FileGuestStore implements GuestStore {
+  /// Throws [UnsupportedError] on web platforms where `dart:io` files are unavailable.
   FileGuestStore(this.path) {
     throw UnsupportedError(
       'FileGuestStore is not supported on web; use a storage-backed GuestStore instead',

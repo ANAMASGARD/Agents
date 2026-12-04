@@ -240,17 +240,14 @@ final class StateTestSocket {
     this._connection, {
     required void Function(Map<String, Object?>) onCommand,
   }) {
-    _socket.listen(
-      (frame) {
-        final decoded = jsonDecode('$frame') as Map<String, Object?>;
-        onCommand(decoded);
-        _commands.add(decoded);
-        if (decoded['type'] == 'close') {
-          unawaited(_socket.close(1000, 'the session ended'));
-        }
-      },
-      onError: (Object _) {},
-    );
+    _socket.listen((frame) {
+      final decoded = jsonDecode('$frame') as Map<String, Object?>;
+      onCommand(decoded);
+      _commands.add(decoded);
+      if (decoded['type'] == 'close') {
+        unawaited(_socket.close(1000, 'the session ended'));
+      }
+    }, onError: (Object _) {});
   }
 
   final WebSocket _socket;
