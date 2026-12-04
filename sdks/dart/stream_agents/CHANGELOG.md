@@ -2,6 +2,43 @@
 
 💥 Breaking
 
+- `StreamAgents.attach` is now `Sessions.attach`: `agents.sessions.attach(id, tools:, start:)`.
+- `Sessions.stop(id)` is now `Sessions.close(id)`. It still stops the session, and
+  `AgentSession.close()` still closes one held here.
+- `AgentSession.fork` returns the new `Session` rather than an unstarted `AgentSession`, and
+  no longer waits for a change of tools under way. Follow the fork with
+  `agents.sessions.attach(fork.id, tools:)`, passing this session's tools to answer their
+  calls.
+- `Session.incognito` is now `Session.isIncognito`. `SessionOptions.incognito` and
+  `ForkOptions.incognito` keep their names.
+- `Backend.forgetGuest` is `@internal`: sign a guest out with `agents.forgetGuest(store)`.
+- `Conversation.withoutTurn` and `Conversation.withState` are `@internal`: the SDK keeps
+  `session.conversation` up to date, so read it rather than deriving one.
+- `Sessions.query` and `search` take a `SessionFilter` rather than a map:
+  `filter: SessionFilter.or([SessionFilter.projectId('a'), SessionFilter.projectId('b')])`.
+  `SessionFilter` has `projectId`, `projectIdIn`, `agent`, `and` and `or`. Search words with
+  `search(text, filter:)`, which sets the text beside the filter: a filter can no longer hold
+  `text`.
+- `SessionSort` is built from `SessionSort.lastMessageAt({ascending})` and `SessionSort.pinned`
+  rather than a field name: `SessionSort(field: 'pinned')` is `SessionSort.pinned`, and
+  `SessionSort(field: 'last_message_at', direction: 1)` is
+  `SessionSort.lastMessageAt(ascending: true)`. Its `field` and `direction` are `@internal`, and
+  a sort the router refuses, such as `review_score` or `relevance`, can no longer be written.
+- `TokenProvider` is no longer exported: `setUser(user, token:)` takes a
+  `Future<String> Function()`, written as a closure as before. `stream_video` exports a
+  `TokenProvider` class, which an app naming the type had to hide.
+- `Command` and its cases (`InterruptCommand`, `ToolResultCommand`, `ToolApprovalCommand`,
+  `CloseCommand`) and `SessionSocket` are no longer exported, and `Backend.socketUri` is
+  `@internal`: follow a session with `AgentSession`, whose `interrupt`, `decide`, `decideShown`,
+  `declineLogin` and `close` send them. `stream_chat` exports a `Command` of its own.
+- `LiveValueController` is no longer exported: state is read through `LiveValue`, and only the
+  SDK writes it.
+- `AgentSession.say` is removed. The router refuses `say` from a user's, a guest's or an
+  anonymous device: it speaks nothing and sends an `error` event. Have your backend make the
+  agent say something (`POST /v1/agents/sessions/{id}/say`); `interrupt()` still stops what the
+  agent is saying.
+- `mergeOpenUIStatements` is private: `Turn.ui` holds a reply's OpenUI program with its
+  patches already merged.
 - Every `failure` the SDK publishes is an `AgentsException`. `Conversation.failure` is an
   `AgentsException?` holding a `ReportedException`, rather than the `error` frame's text: read
   `failure.message` for a person, and branch on its `code` (`prompt_injection`, `invalid_image`)

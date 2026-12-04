@@ -789,29 +789,6 @@ void main() {
       expect(await socket.next(), {'type': 'close'});
     });
 
-    test('says something after what is in flight', () async {
-      final chat = await agents.chat();
-      final socket = await router.socket();
-
-      chat.say('One moment.');
-
-      expect(await socket.next(), {'type': 'say', 'text': 'One moment.'});
-      await chat.close();
-      expect(await socket.next(), {'type': 'close'});
-    });
-
-    test('stops what is in flight before saying something', () async {
-      final chat = await agents.chat();
-      final socket = await router.socket();
-
-      chat.say('Sorry, wrong order.', interrupt: true);
-
-      expect(await socket.next(), {'type': 'interrupt'});
-      expect(await socket.next(), {'type': 'say', 'text': 'Sorry, wrong order.'});
-      await chat.close();
-      expect(await socket.next(), {'type': 'close'});
-    });
-
     test('a picture tool that asks first sends its pictures once allowed', () async {
       final chat = await agents.chat(
         SessionOptions(
@@ -1526,7 +1503,7 @@ void main() {
         chat
           ..decide('c1', allowed: false, summary: 'Kept the order')
           ..decide('c1', allowed: true)
-          ..say('still there?');
+          ..interrupt();
 
         expect(await socket.next(), {
           'type': 'tool_approval',
@@ -1544,7 +1521,7 @@ void main() {
           'request_id': 'm1',
           'turn_id': 't1',
         });
-        expect(await socket.next(), {'type': 'say', 'text': 'still there?'});
+        expect(await socket.next(), {'type': 'interrupt'});
         expect(ran, isEmpty);
         await chat.close();
       });
@@ -1559,9 +1536,9 @@ void main() {
         await until(() => chat.approvals.value.isEmpty);
         chat
           ..decide('c1', allowed: true)
-          ..say('still there?');
+          ..interrupt();
 
-        expect(await socket.next(), {'type': 'say', 'text': 'still there?'});
+        expect(await socket.next(), {'type': 'interrupt'});
         await chat.close();
       });
 
@@ -1595,10 +1572,10 @@ void main() {
         turnId: 't1',
       );
 
-      /// Asserts nothing went out for the call before [chat] says something, and nothing ran.
+      /// Asserts nothing went out for the call before [chat] interrupts, and nothing ran.
       Future<void> expectNothingSent(AgentSession chat, TestSocket socket) async {
-        chat.say('next');
-        expect(await socket.next(), {'type': 'say', 'text': 'next'});
+        chat.interrupt();
+        expect(await socket.next(), {'type': 'interrupt'});
         expect(ran, isEmpty);
       }
 
@@ -1664,8 +1641,8 @@ void main() {
           throwsA(isA<ConfigurationException>()),
         );
 
-        chat.say('next');
-        expect(await socket.next(), {'type': 'say', 'text': 'next'});
+        chat.interrupt();
+        expect(await socket.next(), {'type': 'interrupt'});
         await chat.close();
       });
 
@@ -1759,7 +1736,7 @@ void main() {
               ),
               allowed: true,
             )
-            ..say('still there?');
+            ..interrupt();
 
           expect(await socket.next(), {
             'type': 'tool_approval',
@@ -1768,7 +1745,7 @@ void main() {
             'request_id': 'cmd-1',
             'turn_id': 't1',
           });
-          expect(await socket.next(), {'type': 'say', 'text': 'still there?'});
+          expect(await socket.next(), {'type': 'interrupt'});
           expect(ran, isEmpty);
           await chat.close();
         },
@@ -1817,9 +1794,9 @@ void main() {
           ..send(refundCall)
           ..send(approvedRefundCall);
         await readPast(chat, socket);
-        chat.say('still there?');
+        chat.interrupt();
 
-        expect(await socket.next(), {'type': 'say', 'text': 'still there?'});
+        expect(await socket.next(), {'type': 'interrupt'});
         expect(ran, ['A-1042']);
         expect(chat.approvals.value, isEmpty);
         await chat.close();
@@ -1836,9 +1813,9 @@ void main() {
 
         socket.send(refundCall);
         await readPast(chat, socket);
-        chat.say('still there?');
+        chat.interrupt();
 
-        expect(await socket.next(), {'type': 'say', 'text': 'still there?'});
+        expect(await socket.next(), {'type': 'interrupt'});
         expect(chat.approvals.value, isEmpty);
         expect(ran, isEmpty);
         await chat.close();
@@ -1853,9 +1830,9 @@ void main() {
         expect((await socket.next())['output'], 'Refunded A-1042');
         chat
           ..decideShown(shownRefund, allowed: true)
-          ..say('still there?');
+          ..interrupt();
 
-        expect(await socket.next(), {'type': 'say', 'text': 'still there?'});
+        expect(await socket.next(), {'type': 'interrupt'});
         expect(ran, ['A-1042']);
         await chat.close();
       });
@@ -1872,8 +1849,8 @@ void main() {
 
         expect((await socket.next())['type'], 'tool_approval');
         expect((await socket.next())['type'], 'tool_result');
-        chat.say('still there?');
-        expect(await socket.next(), {'type': 'say', 'text': 'still there?'});
+        chat.interrupt();
+        expect(await socket.next(), {'type': 'interrupt'});
         expect(ran, ['A-1042']);
         await chat.close();
       });
@@ -1902,8 +1879,8 @@ void main() {
         expect((await socket.next())['output'], 'Refunded A-1042');
         chat
           ..decideShown(shownRefund, allowed: true)
-          ..say('still there?');
-        expect(await socket.next(), {'type': 'say', 'text': 'still there?'});
+          ..interrupt();
+        expect(await socket.next(), {'type': 'interrupt'});
         expect(ran, ['A-1042']);
         await chat.close();
       });
@@ -1920,9 +1897,9 @@ void main() {
           await until(() => chat.approvals.value.isEmpty);
           chat
             ..decideShown(shownRefund, allowed: true)
-            ..say('still there?');
+            ..interrupt();
 
-          expect(await socket.next(), {'type': 'say', 'text': 'still there?'});
+          expect(await socket.next(), {'type': 'interrupt'});
           expect(ran, isEmpty);
           await chat.close();
         },
@@ -1936,14 +1913,14 @@ void main() {
       // As the router's ChatLoginsSuite declines a call waiting for its login.
       chat
         ..declineLogin('call-linear')
-        ..say('still there?');
+        ..interrupt();
 
       expect(await socket.next(), {
         'type': 'tool_approval',
         'tool_call_id': 'call-linear',
         'allowed': false,
       });
-      expect(await socket.next(), {'type': 'say', 'text': 'still there?'});
+      expect(await socket.next(), {'type': 'interrupt'});
       await chat.close();
     });
 
@@ -2313,7 +2290,6 @@ void main() {
     group('tools given while it runs', () {
       const adding = 'POST /v1/agents/sessions/s1/tools';
       const withdrawing = 'DELETE /v1/agents/sessions/s1/tools/reserve_table';
-      const forking = 'POST /v1/agents/sessions/s1/fork';
       final taken = Answer(409, errorJson('conflict', 'tool_exists', 'reserve_table is taken'));
       final noTool = Answer(404, errorJson('not_found', 'not_found', 'no such tool'));
       final now = AgentTool(name: 'now', description: 'The time.', run: (_) async => 'noon');
@@ -2549,81 +2525,6 @@ void main() {
         expect(await reserved(socket), 'Reserved elsewhere.');
         await chat.close();
       });
-
-      test('a fork is given them as they are now, as the router gives it them', () async {
-        router
-          ..answer(adding, const Answer(204))
-          ..answer(withdrawing, const Answer(204))
-          ..answer(forking, Answer(201, sessionJson(id: 's2')));
-        final chat = await agents.chat(SessionOptions(tools: [now, reserve('here')]));
-        await chat.addTools([
-          AgentTool(name: 'cancel_table', description: 'Cancel.', run: (_) async => 'Cancelled.'),
-        ]);
-        await chat.removeTool('reserve_table');
-
-        final fork = await chat.fork();
-        await fork.start();
-        final socket = await router.socket(1);
-
-        expect(await reserved(socket), isNull);
-        socket.send('{"type":"tool_call","id":"c3","name":"cancel_table","arguments":"{}"}');
-        expect((await socket.next())['output'], 'Cancelled.');
-        await fork.close();
-        await chat.close();
-      });
-
-      test('a fork withdraws a name the session never settled before another takes it', () async {
-        const forkAdding = 'POST /v1/agents/sessions/s2/tools';
-        const forkWithdrawing = 'DELETE /v1/agents/sessions/s2/tools/reserve_table';
-        // The router never added it, so the fork it copies has none either.
-        router
-          ..answer(adding, const Answer.hangUp())
-          ..answer(withdrawing, noTool)
-          ..answer(forking, Answer(201, sessionJson(id: 's2')))
-          ..answer(forkWithdrawing, noTool)
-          ..answer(forkAdding, const Answer(204));
-        final chat = await agents.chat(SessionOptions(tools: [now]));
-        await expectLater(chat.addTools([reserve('here')]), throwsA(isA<TransportException>()));
-        final fork = await chat.fork();
-        // Settled in the session, the name is still the fork's to settle.
-        await chat.removeTool('reserve_table');
-
-        await fork.start();
-        await fork.addTools([reserve('elsewhere')]);
-
-        expect(
-          [
-            for (final request in router.arrived)
-              if (request.path.startsWith('/v1/agents/sessions/s2/tools'))
-                '${request.method} ${request.path}',
-          ],
-          [forkWithdrawing, forkAdding],
-        );
-        expect(await reserved(await router.socket(1)), 'Reserved elsewhere.');
-        await fork.close();
-        await chat.close();
-      });
-
-      test('a fork waits for a change under way, so it has none the router refused', () async {
-        final answered = Completer<void>();
-        router
-          ..answer(adding, taken)
-          ..hold(adding, answered.future)
-          ..answer(forking, Answer(201, sessionJson(id: 's2')));
-        final chat = await agents.chat(SessionOptions(tools: [now]));
-
-        final added = chat.addTools([reserve('here')]);
-        final forked = chat.fork();
-        await until(() => router.arrived.any((request) => request.path.endsWith('/tools')));
-        answered.complete();
-
-        await expectLater(added, throwsA(isA<RouterException>()));
-        final fork = await forked;
-        await fork.start();
-        expect(await reserved(await router.socket(1)), isNull);
-        await fork.close();
-        await chat.close();
-      });
     });
 
     test('two readers of events each get every event', () async {
@@ -2741,7 +2642,7 @@ void main() {
             .having((e) => e.code, 'code', 4000)
             .having((e) => e.reason, 'reason', 'draining'),
       );
-      expect(() => chat.say('anyone?'), throwsA(isA<SocketClosedException>()));
+      expect(() => chat.interrupt(), throwsA(isA<SocketClosedException>()));
     });
 
     test('closing says so over the socket and is safe to repeat', () async {
@@ -3119,7 +3020,7 @@ void main() {
         router.refuseSockets = true;
         await expectLater(chat.start(), throwsA(isA<TransportException>()));
 
-        expect(() => chat.say('Hello'), throwsStateError);
+        expect(() => chat.interrupt(), throwsStateError);
       });
 
       test('a refused socket with no token to renew is dialled once', () async {
@@ -3239,7 +3140,7 @@ void main() {
           final started = held.start();
           await asked.future;
 
-          expect(() => held.say('Hello'), throwsStateError);
+          expect(held.interrupt, throwsStateError);
           fresh.complete('token-2');
           await started;
           await held.close();
@@ -3389,22 +3290,15 @@ void main() {
       await chat.close();
     });
 
-    test('a fork keeps the tools, since they are here in this process', () async {
+    test('a fork branches this session at the response asked for', () async {
       router.answer('POST /v1/agents/sessions/s1/fork', Answer(201, sessionJson(id: 's2')));
-      final chat = await agents.chat(
-        SessionOptions(
-          tools: [AgentTool(name: 'now', description: 'The time.', run: (_) async => 'noon')],
-        ),
-      );
+      final chat = await agents.chat();
 
       final fork = await chat.fork(const ForkOptions(responseId: 'r1'));
-      await fork.start();
-      final socket = await router.socket(1);
-      socket.send('{"type":"tool_call","id":"c1","name":"now","arguments":"{}"}');
 
       expect(fork.id, 's2');
-      expect((await socket.next())['output'], 'noon');
-      await fork.close();
+      expect(router.arrived.last.path, '/v1/agents/sessions/s1/fork');
+      expect(router.arrived.last.json, {'response_id': 'r1'});
       await chat.close();
     });
   });

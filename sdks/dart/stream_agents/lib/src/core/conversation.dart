@@ -1,5 +1,7 @@
 import 'dart:math';
 
+import 'package:meta/meta.dart';
+
 import 'agent_event.dart';
 import 'errors.dart';
 
@@ -385,8 +387,7 @@ final class Ended extends ConversationState {
 /// socket around it. Folding in an event returns a new conversation, or this one untouched
 /// when the event changes nothing, so `identical` is a cheap test for "did anything happen".
 final class Conversation {
-  /// A conversation built here has no UI being written; derive from an existing one
-  /// ([withoutTurn], [withState]) to keep it.
+  /// A conversation built here has no UI being written.
   const Conversation({this.turns = const [], this.state = ConversationState.idle, this.failure})
     : _uiWritten = const {},
       _resumedAt = const {},
@@ -452,6 +453,7 @@ final class Conversation {
 
   /// The conversation without the turn [id], such as a question that started no turn. A card
   /// the agent is still writing keeps what it has written so far.
+  @internal
   Conversation withoutTurn(String id) => _with(
     turns: [
       for (final turn in turns)
@@ -461,6 +463,7 @@ final class Conversation {
   );
 
   /// The conversation with this state instead.
+  @internal
   Conversation withState(ConversationState state) =>
       state == this.state ? this : _with(state: state);
 
@@ -801,7 +804,7 @@ final class Conversation {
       if (base == null || base.format != 'openui') {
         return index == -1 ? this : _showing(index, null);
       }
-      content = mergeOpenUIStatements(base.content, content);
+      content = _mergeOpenUIStatements(base.content, content);
     }
     final streaming = keep == _Keep.finished;
     final ui = TurnUI(
@@ -899,7 +902,7 @@ final _openUIIdent = RegExp(r'^\$?[A-Za-z_][A-Za-z0-9_]*$');
 /// Merges an OpenUI statement patch onto an earlier OpenUI program, updating matching
 /// identifiers in place, removing component identifiers assigned `null`, and appending newly
 /// introduced identifiers at the end.
-String mergeOpenUIStatements(String base, String patch) {
+String _mergeOpenUIStatements(String base, String patch) {
   if (base.trim().isEmpty) return patch;
   if (patch.trim().isEmpty) return base;
 
