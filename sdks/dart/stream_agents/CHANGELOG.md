@@ -185,6 +185,10 @@
 - `LiveUI.overlay` showed a turn's UI that had no content, such as one whose `ui_completed`
   carried none, blanking the card of a reply still being written. A reply now keeps its own
   text and UI until its turn's UI has content.
+- `Conversation` - a question typed on a call showed twice when the reply to it, or to an earlier
+  one, began before the router heard it back, and the same words typed twice showed three times.
+  Each now shows once. A question that carries what the person did in a card is still the one
+  they typed, and one answered in writing is not taken for the same words said later on a call.
 
 ## 0.8.0
 
