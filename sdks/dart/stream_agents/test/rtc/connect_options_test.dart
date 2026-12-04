@@ -22,8 +22,22 @@ void main() {
       expect(options.camera, isA<video.TrackDisabled>());
     });
 
-    test('a camera asked for starts on the back lens', () {
+    test('a camera asked for starts on the back lens by default', () {
       final options = connectOptions(muted: false, camera: true);
+
+      expect(options.camera, isA<video.TrackEnabled>());
+      expect(options.cameraFacingMode, video.FacingMode.environment);
+    });
+
+    test('CameraFacing.front selects the user-facing lens', () {
+      final options = connectOptions(muted: false, camera: true, facing: CameraFacing.front);
+
+      expect(options.camera, isA<video.TrackEnabled>());
+      expect(options.cameraFacingMode, video.FacingMode.user);
+    });
+
+    test('CameraFacing.back selects the environment lens', () {
+      final options = connectOptions(muted: false, camera: true, facing: CameraFacing.back);
 
       expect(options.camera, isA<video.TrackEnabled>());
       expect(options.cameraFacingMode, video.FacingMode.environment);

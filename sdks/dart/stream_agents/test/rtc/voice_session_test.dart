@@ -562,5 +562,128 @@ void main() {
       await _until(() => router.commands.isNotEmpty);
       expect(router.commands.single['type'], 'close');
     });
+
+    test(
+      'cameraFacing defaults to back, and switchCamera/setSpeakerEnabled are no-ops before join',
+      () async {
+        final voice = await VoiceSession.attach(agents, 'voice-1');
+
+        expect(voice.cameraFacing.value, CameraFacing.back);
+        await voice.switchCamera();
+        await voice.setSpeakerEnabled(false);
+
+        expect(voice.cameraFacing.value, CameraFacing.back);
+        expect(voice.failure.value, isNull);
+        await voice.end();
+      },
+    );
+
+    test('presence starts connecting and caption starts null before join', () async {
+      final voice = await VoiceSession.attach(agents, 'voice-1');
+
+      expect(
+        voice.presence.value,
+        const VoicePresence(agentState: AIVoiceAgentState.connecting, statusLabel: 'Connecting'),
+      );
+      expect(voice.caption.value, isNull);
+      await voice.end();
+    });
+
+    test('leaving closes all LiveValue streams after emitting final ended state', () async {
+      final voice = await VoiceSession.attach(agents, 'voice-1');
+      final done = <String, Completer<void>>{
+        'call': Completer<void>(),
+        'isMuted': Completer<void>(),
+        'isCameraEnabled': Completer<void>(),
+        'cameraFacing': Completer<void>(),
+        'failure': Completer<void>(),
+        'agentState': Completer<void>(),
+        'presence': Completer<void>(),
+        'caption': Completer<void>(),
+      };
+      final agentStates = <AIVoiceAgentState>[];
+      final presences = <VoicePresence>[];
+
+      voice.call.stream.listen((_) {}, onDone: done['call']!.complete);
+      voice.isMuted.stream.listen((_) {}, onDone: done['isMuted']!.complete);
+      voice.isCameraEnabled.stream.listen((_) {}, onDone: done['isCameraEnabled']!.complete);
+      voice.cameraFacing.stream.listen((_) {}, onDone: done['cameraFacing']!.complete);
+      voice.failure.stream.listen((_) {}, onDone: done['failure']!.complete);
+      voice.agentState.stream.listen(agentStates.add, onDone: done['agentState']!.complete);
+      voice.presence.stream.listen(presences.add, onDone: done['presence']!.complete);
+      voice.caption.stream.listen((_) {}, onDone: done['caption']!.complete);
+
+      await voice.leave();
+      await Future.wait(done.values.map((c) => c.future)).timeout(const Duration(seconds: 2));
+
+      expect(agentStates.last, AIVoiceAgentState.idle);
+      expect(
+        presences.last,
+        const VoicePresence(agentState: AIVoiceAgentState.idle, statusLabel: ''),
+      );
+      expect(voice.caption.value, isNull);
+    });
+
+    test('dispose is idempotent and closes all LiveValue streams after a failed join', () async {
+      final voice = await VoiceSession.attach(agents, 'voice-1');
+      final done = <Completer<void>>[
+        Completer<void>(),
+        Completer<void>(),
+        Completer<void>(),
+        Completer<void>(),
+        Completer<void>(),
+        Completer<void>(),
+        Completer<void>(),
+        Completer<void>(),
+      ];
+
+      voice.call.stream.listen((_) {}, onDone: done[0].complete);
+      voice.isMuted.stream.listen((_) {}, onDone: done[1].complete);
+      voice.isCameraEnabled.stream.listen((_) {}, onDone: done[2].complete);
+      voice.cameraFacing.stream.listen((_) {}, onDone: done[3].complete);
+      voice.failure.stream.listen((_) {}, onDone: done[4].complete);
+      voice.agentState.stream.listen((_) {}, onDone: done[5].complete);
+      voice.presence.stream.listen((_) {}, onDone: done[6].complete);
+      voice.caption.stream.listen((_) {}, onDone: done[7].complete);
+
+      // Missing API key causes join() to fail without leaving.
+      await voice.join();
+      expect(voice.failure.value, isA<ConfigurationException>());
+
+      voice.dispose();
+      // Second call must be a safe no-op.
+      voice.dispose();
+
+      await Future.wait(done.map((c) => c.future)).timeout(const Duration(seconds: 2));
+      expect(voice.agentState.value, AIVoiceAgentState.idle);
+      expect(
+        voice.presence.value,
+        const VoicePresence(agentState: AIVoiceAgentState.idle, statusLabel: ''),
+      );
+      expect(voice.failure.value, isA<ConfigurationException>());
+      await voice.session.detach();
+    });
+
+    test(
+      'dispose on a handed-over session keeps the underlying session open and releases listeners',
+      () async {
+        final chat = await agents.sessions.attach('voice-1');
+        final voice = VoiceSession.of(chat);
+        final presenceDone = Completer<void>();
+
+        voice.presence.stream.listen((_) {}, onDone: presenceDone.complete);
+
+        voice.dispose();
+        await presenceDone.future.timeout(const Duration(seconds: 2));
+
+        expect(chat.isConnected.value, isTrue);
+        // Lazily reading caption after dispose returns an immediately-closed stream.
+        final captionDone = Completer<void>();
+        voice.caption.stream.listen((_) {}, onDone: captionDone.complete);
+        await captionDone.future.timeout(const Duration(seconds: 2));
+
+        await chat.detach();
+      },
+    );
   });
 }
