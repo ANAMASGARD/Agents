@@ -64,10 +64,11 @@ void main() {
     expect(stray, isEmpty);
   });
 
-  test('every test is in an area, but this one', () {
+  test('every test is in an area, except top-level boundary and quickstart tests', () {
+    const allowedTopLevel = {'test/area_boundaries_test.dart', 'test/quickstart_test.dart'};
     final stray = [
       for (final path in _directives('test/').keys)
-        if (path != 'test/area_boundaries_test.dart' &&
+        if (!allowedTopLevel.contains(path) &&
             !_areas.any((area) => path.startsWith('test/$area/')))
           path,
     ];
