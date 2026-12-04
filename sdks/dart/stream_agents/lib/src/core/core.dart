@@ -8,10 +8,21 @@ export 'agent_event.dart';
 export 'agent_session.dart' hide CameraHandler, CameraPicture, Reconnection;
 export 'backend.dart' hide expireBackendToken, sdkVersion, streamClient, userAgent;
 export 'conversation.dart';
+export 'device_watch.dart' show DeviceSignals, NoopDeviceSignals, deviceSignals;
 export 'errors.dart' hide withoutCredentials;
 export 'guests.dart' show GuestStore, MemoryGuestStore, guestStorageKey;
 export 'live_value.dart';
 export 'models.dart';
+export 'recovery.dart'
+    show
+        Background,
+        DeviceSignal,
+        Foreground,
+        GraceOver,
+        NetworkAvailable,
+        NetworkLost,
+        Settled,
+        Watching;
 export 'router.dart';
 export 'scheduled_tasks.dart' show ScheduledTasks;
 export 'sessions.dart' show Responses, Sessions;
