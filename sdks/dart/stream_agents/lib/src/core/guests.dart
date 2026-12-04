@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:meta/meta.dart';
+
 import 'generated/api.dart' as api;
 import 'models.dart';
 import 'wire.dart';
@@ -47,11 +49,20 @@ final class MemoryGuestStore implements GuestStore {
 final class Guests {
   final _stores = <String, GuestStore>{};
 
+  /// How many completed renewals are kept at most, so spent refresh secrets and old guest tokens
+  /// are not retained forever while still covering callers that read a secret just before the
+  /// store was updated.
+  static const _maxRetainedRenewals = 16;
+
   /// The renewals under way or done, by the secret spent.
   ///
   /// One is kept once it succeeded: a caller that read the secret before the store was written
-  /// gets what it was spent on rather than spending it again.
-  final _renewals = <String, Future<api.GuestUser>>{};
+  /// gets what it was spent on rather than spending it again. Completed entries past
+  /// [_maxRetainedRenewals] are evicted oldest first.
+  final _renewals = <String, _Renewal>{};
+
+  @visibleForTesting
+  int get retainedRenewalCount => _renewals.length;
 
   /// The count each store is at: a new one each time it is cleared or handed a new guest here.
   final _generations = <GuestStore, int>{};
@@ -105,16 +116,47 @@ final class Guests {
   ///
   /// One that failed is forgotten, so the secret can be tried again.
   Future<api.GuestUser> renewing(String secret, Future<api.GuestUser> Function() renew) async {
-    final renewal = _renewals.putIfAbsent(secret, renew);
+    var entry = _renewals[secret];
+    if (entry == null) {
+      _evictCompletedRenewals(maxSize: _maxRetainedRenewals - 1);
+      entry = _Renewal(renew());
+      _renewals[secret] = entry;
+    }
     try {
-      return await renewal;
+      final result = await entry.future;
+      entry.completed = true;
+      _evictCompletedRenewals();
+      return result;
     } catch (_) {
-      if (identical(_renewals[secret], renewal)) {
+      if (identical(_renewals[secret], entry)) {
         _renewals.remove(secret);
       }
       rethrow;
     }
   }
+
+  void _evictCompletedRenewals({int maxSize = _maxRetainedRenewals}) {
+    if (_renewals.length <= maxSize) {
+      return;
+    }
+    var excess = _renewals.length - maxSize;
+    final toRemove = <String>[];
+    for (final MapEntry(:key, :value) in _renewals.entries) {
+      if (excess <= 0) break;
+      if (value.completed) {
+        toRemove.add(key);
+        excess--;
+      }
+    }
+    toRemove.forEach(_renewals.remove);
+  }
+}
+
+final class _Renewal {
+  _Renewal(this.future);
+
+  final Future<api.GuestUser> future;
+  bool completed = false;
 }
 
 /// What a store holds: the guest, and the refresh secret that brings them back once their

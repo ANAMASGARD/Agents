@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:http/http.dart' as http;
 import 'package:meta/meta.dart';
 
+import 'agent_event.dart';
 import 'convert.dart';
 import 'errors.dart';
 import 'generated/api.dart' as api;
@@ -102,10 +103,16 @@ final class StreamCredentials {
 final class Backend {
   /// An injected [httpClient] is the caller's and is never closed here; pass one to share the
   /// app's connection pool, proxy and certificate pinning.
-  Backend({Uri? url, this.customerId = '', this.apiKey = '', http.Client? httpClient})
-    : url = url ?? defaultUrl,
-      _http = httpClient ?? http.Client(),
-      _ownsHttp = httpClient == null {
+  Backend({
+    Uri? url,
+    this.customerId = '',
+    this.apiKey = '',
+    http.Client? httpClient,
+    this.onToolError,
+    this.defaultTimezone,
+  }) : url = url ?? defaultUrl,
+       _http = httpClient ?? http.Client(),
+       _ownsHttp = httpClient == null {
     if (customerId.isEmpty && apiKey.isEmpty) {
       throw ArgumentError('pass an apiKey, or a customerId for a local router');
     }
@@ -139,6 +146,19 @@ final class Backend {
 
   /// The public half of a credential, for a router verifying tokens, and the Stream app's key.
   final String apiKey;
+
+  /// Formats a tool failure into the error string sent back to the model, or null to use the
+  /// SDK's default message.
+  ///
+  /// If this callback throws or returns an empty string, the session falls back to
+  /// `'${call.name} failed'`.
+  String Function(ToolCall call, Object error)? onToolError;
+
+  /// Resolves the device's IANA timezone (such as `Europe/Amsterdam`) when a session is opened
+  /// without an explicit [SessionOptions.timezone], or null to send none.
+  ///
+  /// Exceptions thrown by this callback are caught and treated as null.
+  Future<String?> Function()? defaultTimezone;
 
   _Identity? _identity;
 

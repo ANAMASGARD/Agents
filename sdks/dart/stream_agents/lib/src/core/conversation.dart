@@ -202,14 +202,15 @@ final class Turn {
 
   @override
   bool operator ==(Object other) =>
+      identical(other, this) ||
       other is Turn &&
-      other.id == id &&
-      other.speaker == speaker &&
-      other.text == text &&
-      other.at == at &&
-      other.ui == ui &&
-      other.isDone == isDone &&
-      _same(other.steps, steps);
+          other.id == id &&
+          other.speaker == speaker &&
+          other.text == text &&
+          other.at == at &&
+          other.ui == ui &&
+          other.isDone == isDone &&
+          _same(other.steps, steps);
 
   @override
   int get hashCode => Object.hash(id, speaker, text, at, ui, Object.hashAll(steps), isDone);
@@ -664,15 +665,16 @@ final class Conversation {
       case AgentEventKind.error:
         // Flagged by the prompt injection screen, or held because the screen could not check it
         // in time: either way the router drops the reply, so its text must not stay on screen.
-        final code = event['code'];
-        final refused = code == 'prompt_injection' || code == 'prompt_injection_unchecked'
+        final error = event.error!;
+        final refused =
+            error.code == 'prompt_injection' || error.code == 'prompt_injection_unchecked'
             ? _refused()
             : this;
         return refused._with(
           failure: ReportedException(
-            code: _text(code),
-            context: _text(event['context']),
-            message: event.errorText,
+            code: error.code,
+            context: error.context,
+            message: error.message,
           ),
         );
 
@@ -922,17 +924,18 @@ final class Conversation {
   /// next one would land on stale state.
   @override
   bool operator ==(Object other) =>
+      identical(other, this) ||
       other is Conversation &&
-      other.state == state &&
-      other.failure == failure &&
-      _same(other.turns, turns) &&
-      _sameEntries(other._uiWritten, _uiWritten) &&
-      _sameEntries(other._resumedAt, _resumedAt) &&
-      _same(other._delegated, _delegated) &&
-      _sameSet(other._cut, _cut) &&
-      _sameSet(other._unheard, _unheard) &&
-      _sameSet(other._unspoken, _unspoken) &&
-      _same(other._echoed, _echoed);
+          other.state == state &&
+          other.failure == failure &&
+          _same(other.turns, turns) &&
+          _sameEntries(other._uiWritten, _uiWritten) &&
+          _sameEntries(other._resumedAt, _resumedAt) &&
+          _same(other._delegated, _delegated) &&
+          _sameSet(other._cut, _cut) &&
+          _sameSet(other._unheard, _unheard) &&
+          _sameSet(other._unspoken, _unspoken) &&
+          _same(other._echoed, _echoed);
 
   @override
   int get hashCode => Object.hash(
@@ -966,16 +969,18 @@ enum _Keep { all, closed, finished }
 
 final _openUIIdent = RegExp(r'^\$?[A-Za-z_][A-Za-z0-9_]*$');
 
-/// Merges an OpenUI statement patch onto an earlier OpenUI program, updating matching
-/// identifiers in place, removing component identifiers assigned `null`, and appending newly
-/// introduced identifiers at the end.
-String _mergeOpenUIStatements(String base, String patch) {
-  if (base.trim().isEmpty) return patch;
-  if (patch.trim().isEmpty) return base;
+typedef _ParsedOpenUI = ({List<String> order, Map<String, String> byIdent});
 
+/// Small bounded cache of parsed base OpenUI programs so streaming patch deltas do not re-parse
+/// the same base on every newline.
+final _openUIBaseCache = <String, _ParsedOpenUI>{};
+const _maxOpenUIBaseCache = 4;
+
+_ParsedOpenUI _parseOpenUIBase(String base) {
+  final cached = _openUIBaseCache[base];
+  if (cached != null) return cached;
   final order = <String>[];
   final byIdent = <String, String>{};
-
   for (final raw in _splitOpenUIStatements(base)) {
     final parsed = _parseOpenUIAssignment(raw);
     if (parsed == null) continue;
@@ -984,6 +989,24 @@ String _mergeOpenUIStatements(String base, String patch) {
     }
     byIdent[parsed.ident] = raw;
   }
+  final parsedBase = (order: order, byIdent: byIdent);
+  if (_openUIBaseCache.length >= _maxOpenUIBaseCache) {
+    _openUIBaseCache.remove(_openUIBaseCache.keys.first);
+  }
+  _openUIBaseCache[base] = parsedBase;
+  return parsedBase;
+}
+
+/// Merges an OpenUI statement patch onto an earlier OpenUI program, updating matching
+/// identifiers in place, removing component identifiers assigned `null`, and appending newly
+/// introduced identifiers at the end.
+String _mergeOpenUIStatements(String base, String patch) {
+  if (base.trim().isEmpty) return patch;
+  if (patch.trim().isEmpty) return base;
+
+  final parsedBase = _parseOpenUIBase(base);
+  final order = [...parsedBase.order];
+  final byIdent = {...parsedBase.byIdent};
 
   for (final raw in _splitOpenUIStatements(patch)) {
     final parsed = _parseOpenUIAssignment(raw);

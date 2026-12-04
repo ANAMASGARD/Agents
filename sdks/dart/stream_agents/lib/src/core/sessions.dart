@@ -172,12 +172,23 @@ final class Sessions {
     final watched = watch ?? options.watch;
     // Taken before the request, so what is declared is what is answered here.
     final tools = watched ? List.of(options.tools) : const <AgentTool>[];
+    var timezone = options.timezone;
+    if (timezone == null) {
+      if (_backend.defaultTimezone case final resolveTimezone?) {
+        try {
+          timezone = await resolveTimezone();
+        } catch (_) {
+          timezone = null;
+        }
+      }
+    }
     final request = createRequestOf(
       options,
       startVoice: voice,
       agent: _agent,
       userId: _backend.user?.id ?? '',
       watch: watched,
+      timezone: timezone,
     );
     final session = AgentSession(
       sessionOf(await _operations.createSession(body: request)),

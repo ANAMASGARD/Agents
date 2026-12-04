@@ -19,6 +19,34 @@ final class SearchAnswer {
 
   /// The sources behind it, most relevant first.
   final List<SearchHit> results;
+
+  SearchAnswer copyWith({
+    String? provider,
+    String? model,
+    String? answer,
+    List<SearchHit>? results,
+  }) => SearchAnswer(
+    provider: provider ?? this.provider,
+    model: model ?? this.model,
+    answer: answer ?? this.answer,
+    results: results ?? this.results,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      identical(other, this) ||
+      other is SearchAnswer &&
+          other.provider == provider &&
+          other.model == model &&
+          other.answer == answer &&
+          _sameHits(other.results, results);
+
+  @override
+  int get hashCode => Object.hash(provider, model, answer, Object.hashAll(results));
+
+  @override
+  String toString() =>
+      'SearchAnswer(provider: $provider, model: $model, answer: $answer, results: $results)';
 }
 
 /// One source a search found.
@@ -31,6 +59,37 @@ final class SearchHit {
   /// The relevant extract, which is what a model reads.
   final String text;
   final double score;
+
+  SearchHit copyWith({String? url, String? title, String? text, double? score}) => SearchHit(
+    url: url ?? this.url,
+    title: title ?? this.title,
+    text: text ?? this.text,
+    score: score ?? this.score,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      identical(other, this) ||
+      other is SearchHit &&
+          other.url == url &&
+          other.title == title &&
+          other.text == text &&
+          other.score == score;
+
+  @override
+  int get hashCode => Object.hash(url, title, text, score);
+
+  @override
+  String toString() => 'SearchHit(url: $url, title: $title, text: $text, score: $score)';
+}
+
+bool _sameHits(List<SearchHit> a, List<SearchHit> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
 }
 
 /// Looking something up, configured once.

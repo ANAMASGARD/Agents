@@ -17,6 +17,7 @@ import 'recovery.dart';
 import 'sessions.dart';
 import 'socket.dart';
 import 'tools.dart';
+import 'turn_message.dart';
 
 /// How many events are held for one caller of [AgentSession.events] who is not reading them.
 ///
@@ -136,6 +137,7 @@ final class AgentSession {
   final _isConnected = LiveValueController(false);
   final _failure = LiveValueController<AgentsException?>(null);
   final _approvals = LiveValueController<List<ToolApprovalRequest>>(const []);
+  LiveValueController<List<TurnMessage>>? _turnMessages;
   final Set<_Subscriber> _subscribers = {};
 
   /// The calls running here, by id, each with its cancellation, which the router cancelling
@@ -211,6 +213,21 @@ final class AgentSession {
   /// What the router holds this session by, which addresses it and its socket.
   String get id => session.id;
 
+  /// Whether nothing about this session is recorded.
+  bool get isIncognito => session.isIncognito;
+
+  /// Whether the agent is currently on a call for this session.
+  bool get isOnCall => session.callId.isNotEmpty;
+
+  /// The label a person finds this conversation by, as of the last [update].
+  String get title => session.title;
+
+  /// The Stream Chat channel this conversation is kept in, or empty for a call or incognito session.
+  String get conversationId => session.conversationId;
+
+  /// The agent config's name this session was opened against.
+  String get agent => session.agent;
+
   /// The transcript and what the agent is doing.
   LiveValue<Conversation> get conversation => _conversation;
 
@@ -225,6 +242,20 @@ final class AgentSession {
   /// Calls of tools that ask first, waiting for the person to answer with [decide], oldest
   /// first.
   LiveValue<List<ToolApprovalRequest>> get approvals => _approvals;
+
+  /// The conversation as [TurnMessage]s, updated whenever [conversation], [approvals] or
+  /// [isConnected] changes.
+  LiveValue<List<TurnMessage>> get turnMessagesLive {
+    final existing = _turnMessages;
+    if (existing != null) return existing;
+    final controller = _turnMessages = LiveValueController<List<TurnMessage>>(
+      _computeTurnMessages(),
+    );
+    if (_stopped.isCompleted) {
+      controller.close();
+    }
+    return controller;
+  }
 
   List<Turn> get turns => _conversation.value.turns;
   ConversationState get state => _conversation.value.state;
@@ -307,6 +338,7 @@ final class AgentSession {
     _phase = _Phase.connected;
     _dropped = null;
     _isConnected.value = true;
+    _syncTurnMessages();
     _openedAt = _clock.elapsed;
     final socket = _socket;
     late final StreamSubscription<AgentEvent> pump;
@@ -436,6 +468,7 @@ final class AgentSession {
   Future<void> _reconnect({required bool call}) async {
     _phase = _Phase.reconnecting;
     _isConnected.value = false;
+    _syncTurnMessages();
     bool current() => _phase == _Phase.reconnecting;
     // A socket that stayed open a while was working, so this starts over from no failures, at
     // once. One dropped soon after it opened is one more failure, and waits longer.
@@ -665,6 +698,7 @@ final class AgentSession {
     );
     _answered.add(call.id);
     _approvals.value = [...waiting]..removeAt(index);
+    _syncTurnMessages();
     if (allowed) {
       _run(call, request._tool);
     } else {
@@ -776,6 +810,11 @@ final class AgentSession {
   /// is left alone.
   void declineLogin(String toolCallId) =>
       _held().send(ToolApprovalCommand(toolCallId, allowed: false));
+
+  /// Gives the agent one more of your tools while the conversation runs.
+  ///
+  /// Equivalent to calling [addTools] with a single-element list.
+  Future<void> addTool(AgentTool tool) => addTools([tool]);
 
   /// Gives the agent more of your tools while the conversation runs, such as the ones a card
   /// shown in it brings. Their calls are answered here, as those of the tools the session was
@@ -1021,8 +1060,12 @@ final class AgentSession {
     final asked = _conversation.value.said(text.trim());
     final id = asked.turns.last.id;
     _conversation.value = asked;
+    _syncTurnMessages();
     _awaiting = (requestId: requestId, at: DateTime.now(), again: again);
-    return () => _conversation.value = _conversation.value.withoutTurn(id);
+    return () {
+      _conversation.value = _conversation.value.withoutTurn(id);
+      _syncTurnMessages();
+    };
   }
 
   void _watched() {
@@ -1083,6 +1126,7 @@ final class AgentSession {
       default:
         break;
     }
+    _syncTurnMessages();
     for (final subscriber in [..._subscribers]) {
       if (subscriber.kind case final kind? when kind != event.kind) {
         continue;
@@ -1218,7 +1262,7 @@ final class AgentSession {
       } catch (error) {
         return ToolResultCommand(
           call.id,
-          error: toolFailure(error),
+          error: toolFailure(error, call: call, onToolError: _backend.onToolError),
           requestId: call.requestId,
           turnId: call.turnId,
         );
@@ -1307,11 +1351,38 @@ final class AgentSession {
     }
     _subscribers.clear();
     _approvals.value = const [];
+    _syncTurnMessages();
     _conversation.close();
     _isConnected.close();
     _failure.close();
     _approvals.close();
+    _turnMessages?.close();
   }
+
+  List<TurnMessage> _computeTurnMessages() => TurnMessage.messages(
+    _conversation.value,
+    approvals: _approvals.value,
+    userId: _backend.user?.id ?? '',
+    isConnected: _isConnected.value,
+  );
+
+  void _syncTurnMessages() {
+    final controller = _turnMessages;
+    if (controller == null) return;
+    final next = _computeTurnMessages();
+    if (!_sameTurnMessages(controller.value, next)) {
+      controller.value = next;
+    }
+  }
+}
+
+bool _sameTurnMessages(List<TurnMessage> a, List<TurnMessage> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
 }
 
 enum _Phase { idle, connecting, connected, reconnecting, closing, closed }
@@ -1382,6 +1453,44 @@ final class ShownToolCall {
 
   /// The turn the call is part of, `support_runtime.turn_id`. Empty when the reply has none.
   final String turnId;
+
+  ShownToolCall copyWith({
+    String? id,
+    String? name,
+    String? arguments,
+    String? writtenBy,
+    String? targetUserId,
+    String? requestId,
+    String? turnId,
+  }) => ShownToolCall(
+    id: id ?? this.id,
+    name: name ?? this.name,
+    arguments: arguments ?? this.arguments,
+    writtenBy: writtenBy ?? this.writtenBy,
+    targetUserId: targetUserId ?? this.targetUserId,
+    requestId: requestId ?? this.requestId,
+    turnId: turnId ?? this.turnId,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      identical(other, this) ||
+      other is ShownToolCall &&
+          other.id == id &&
+          other.name == name &&
+          other.arguments == arguments &&
+          other.writtenBy == writtenBy &&
+          other.targetUserId == targetUserId &&
+          other.requestId == requestId &&
+          other.turnId == turnId;
+
+  @override
+  int get hashCode => Object.hash(id, name, arguments, writtenBy, targetUserId, requestId, turnId);
+
+  @override
+  String toString() =>
+      'ShownToolCall(id: $id, name: $name, writtenBy: $writtenBy, targetUserId: $targetUserId, '
+      'requestId: $requestId, turnId: $turnId)';
 }
 
 /// A call of one of your tools, waiting for the person to allow it.

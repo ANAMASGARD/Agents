@@ -179,6 +179,15 @@ final class AgentEvent {
   /// What went wrong, for `error` and for the events that carry a failure of their own.
   String get errorText => _text(fields['error']);
 
+  /// What went wrong on an `error` event, or null for any other event.
+  AgentError? get error => kind == AgentEventKind.error
+      ? AgentError(
+          code: _text(fields['code']),
+          context: AgentErrorContext(_text(fields['context'])),
+          message: errorText,
+        )
+      : null;
+
   /// A tool the model wants run, or null when this event is not a tool call.
   ToolCall? get toolCall => kind == AgentEventKind.toolCall
       ? ToolCall(
@@ -253,6 +262,59 @@ final class AgentEvent {
   String toString() => 'AgentEvent($type)';
 }
 
+/// The part of the agent that reported a failure, as the router names it.
+///
+/// A context the router added after this SDK shipped is kept as it came, equal to none of the
+/// names here, so a `switch` over it needs a `default`.
+extension type const AgentErrorContext(String _) implements String {
+  static const llm = AgentErrorContext('llm');
+  static const sts = AgentErrorContext('sts');
+  static const stt = AgentErrorContext('stt');
+  static const tts = AgentErrorContext('tts');
+  static const edge = AgentErrorContext('edge');
+  static const tool = AgentErrorContext('tool');
+  static const command = AgentErrorContext('command');
+  static const compaction = AgentErrorContext('compaction');
+  static const dispatch = AgentErrorContext('dispatch');
+  static const flow = AgentErrorContext('flow');
+}
+
+/// A failure the agent reported on the session's socket.
+final class AgentError {
+  const AgentError({this.code = '', this.context = const AgentErrorContext(''), this.message = ''});
+
+  /// What a program branches on, such as `prompt_injection` or `rate_limited`, or empty when
+  /// the router named none.
+  final String code;
+
+  /// The part of the agent that failed, such as [AgentErrorContext.llm], or empty when the
+  /// router named none.
+  final AgentErrorContext context;
+
+  /// What went wrong, as the router sent it, or empty when none was given.
+  final String message;
+
+  AgentError copyWith({String? code, AgentErrorContext? context, String? message}) => AgentError(
+    code: code ?? this.code,
+    context: context ?? this.context,
+    message: message ?? this.message,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      identical(other, this) ||
+      other is AgentError &&
+          other.code == code &&
+          other.context == context &&
+          other.message == message;
+
+  @override
+  int get hashCode => Object.hash(code, context, message);
+
+  @override
+  String toString() => 'AgentError(code: $code, context: $context, message: $message)';
+}
+
 /// The access a connector tool call needs, and where the person grants it.
 final class ConnectorScopeRequired {
   const ConnectorScopeRequired({
@@ -287,6 +349,57 @@ final class ConnectorScopeRequired {
     }
     return launch.replace(fragment: 'handoff_token=$handoffToken');
   }
+
+  ConnectorScopeRequired copyWith({
+    String? name,
+    String? connectorId,
+    String? connectionId,
+    List<String>? scopes,
+    String? authorizationId,
+    String? launchUrl,
+    String? handoffToken,
+    DateTime? expiresAt,
+  }) => ConnectorScopeRequired(
+    name: name ?? this.name,
+    connectorId: connectorId ?? this.connectorId,
+    connectionId: connectionId ?? this.connectionId,
+    scopes: scopes ?? this.scopes,
+    authorizationId: authorizationId ?? this.authorizationId,
+    launchUrl: launchUrl ?? this.launchUrl,
+    handoffToken: handoffToken ?? this.handoffToken,
+    expiresAt: expiresAt ?? this.expiresAt,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      identical(other, this) ||
+      other is ConnectorScopeRequired &&
+          other.name == name &&
+          other.connectorId == connectorId &&
+          other.connectionId == connectionId &&
+          _deepEquals(other.scopes, scopes) &&
+          other.authorizationId == authorizationId &&
+          other.launchUrl == launchUrl &&
+          other.handoffToken == handoffToken &&
+          other.expiresAt == expiresAt;
+
+  @override
+  int get hashCode => Object.hash(
+    name,
+    connectorId,
+    connectionId,
+    Object.hashAll(scopes),
+    authorizationId,
+    launchUrl,
+    handoffToken,
+    expiresAt,
+  );
+
+  @override
+  String toString() =>
+      'ConnectorScopeRequired(name: $name, connectorId: $connectorId, '
+      'connectionId: $connectionId, scopes: $scopes, authorizationId: $authorizationId, '
+      'launchUrl: $launchUrl, handoffToken: [redacted], expiresAt: $expiresAt)';
 }
 
 /// A request from the model to run one of the caller's functions.
@@ -329,6 +442,44 @@ final class ToolCall {
       return const {};
     }
   }
+
+  ToolCall copyWith({
+    String? id,
+    String? name,
+    String? arguments,
+    String? requestId,
+    String? turnId,
+    bool? run,
+    bool? approved,
+  }) => ToolCall(
+    id: id ?? this.id,
+    name: name ?? this.name,
+    arguments: arguments ?? this.arguments,
+    requestId: requestId ?? this.requestId,
+    turnId: turnId ?? this.turnId,
+    run: run ?? this.run,
+    approved: approved ?? this.approved,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      identical(other, this) ||
+      other is ToolCall &&
+          other.id == id &&
+          other.name == name &&
+          other.arguments == arguments &&
+          other.requestId == requestId &&
+          other.turnId == turnId &&
+          other.run == run &&
+          other.approved == approved;
+
+  @override
+  int get hashCode => Object.hash(id, name, arguments, requestId, turnId, run, approved);
+
+  @override
+  String toString() =>
+      'ToolCall(id: $id, name: $name, requestId: $requestId, turnId: $turnId, '
+      'run: $run, approved: $approved)';
 }
 
 /// Where a tool call stands, as the router names it.
@@ -404,21 +555,50 @@ final class ToolCallState {
     return displayTitle.isEmpty ? tool : displayTitle;
   }
 
+  ToolCallState copyWith({
+    String? id,
+    String? tool,
+    String? turnId,
+    ToolCallStatus? status,
+    String? progress,
+    DateTime? startedAt,
+    Duration? duration,
+    DateTime? approvedAt,
+    DateTime? rejectedAt,
+    String? error,
+    String? displayTitle,
+    Map<String, Object?>? custom,
+  }) => ToolCallState(
+    id: id ?? this.id,
+    tool: tool ?? this.tool,
+    turnId: turnId ?? this.turnId,
+    status: status ?? this.status,
+    progress: progress ?? this.progress,
+    startedAt: startedAt ?? this.startedAt,
+    duration: duration ?? this.duration,
+    approvedAt: approvedAt ?? this.approvedAt,
+    rejectedAt: rejectedAt ?? this.rejectedAt,
+    error: error ?? this.error,
+    displayTitle: displayTitle ?? this.displayTitle,
+    custom: custom ?? this.custom,
+  );
+
   @override
   bool operator ==(Object other) =>
+      identical(other, this) ||
       other is ToolCallState &&
-      other.id == id &&
-      other.tool == tool &&
-      other.turnId == turnId &&
-      other.status == status &&
-      other.progress == progress &&
-      other.startedAt == startedAt &&
-      other.duration == duration &&
-      other.approvedAt == approvedAt &&
-      other.rejectedAt == rejectedAt &&
-      other.error == error &&
-      other.displayTitle == displayTitle &&
-      jsonEncode(other.custom) == jsonEncode(custom);
+          other.id == id &&
+          other.tool == tool &&
+          other.turnId == turnId &&
+          other.status == status &&
+          other.progress == progress &&
+          other.startedAt == startedAt &&
+          other.duration == duration &&
+          other.approvedAt == approvedAt &&
+          other.rejectedAt == rejectedAt &&
+          other.error == error &&
+          other.displayTitle == displayTitle &&
+          _deepEquals(other.custom, custom);
 
   @override
   int get hashCode => Object.hash(
@@ -433,8 +613,43 @@ final class ToolCallState {
     rejectedAt,
     error,
     displayTitle,
-    jsonEncode(custom),
+    _deepHash(custom),
   );
+
+  @override
+  String toString() => 'ToolCallState($id, $tool, $status)';
+}
+
+bool _deepEquals(Object? a, Object? b) {
+  if (identical(a, b)) return true;
+  if (a is Map<Object?, Object?> && b is Map<Object?, Object?>) {
+    if (a.length != b.length) return false;
+    for (final MapEntry(:key, :value) in a.entries) {
+      if (!b.containsKey(key) || !_deepEquals(value, b[key])) return false;
+    }
+    return true;
+  }
+  if (a is List<Object?> && b is List<Object?>) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!_deepEquals(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  return a == b;
+}
+
+int _deepHash(Object? value) {
+  if (value is Map<Object?, Object?>) {
+    return Object.hashAllUnordered([
+      for (final MapEntry(:key, :value) in value.entries)
+        Object.hash(_deepHash(key), _deepHash(value)),
+    ]);
+  }
+  if (value is List<Object?>) {
+    return Object.hashAll([for (final item in value) _deepHash(item)]);
+  }
+  return value.hashCode;
 }
 
 String _text(Object? value) => value is String ? value : '';

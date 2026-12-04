@@ -1,5 +1,6 @@
 import 'package:http/http.dart' as http;
 
+import 'agent_event.dart';
 import 'agent_session.dart';
 import 'backend.dart';
 import 'errors.dart';
@@ -34,11 +35,41 @@ import 'sessions.dart';
 final class StreamAgents {
   /// An injected [httpClient] is the caller's and is never closed here.
   ///
+  /// When [user] and [token] are both given, [setUser] is called immediately. Passing only one
+  /// of them throws an [ArgumentError].
+  ///
   /// See [Backend].
-  StreamAgents({Uri? url, String customerId = '', String apiKey = '', http.Client? httpClient})
-    : this.withBackend(
-        Backend(url: url, customerId: customerId, apiKey: apiKey, httpClient: httpClient),
-      );
+  factory StreamAgents({
+    Uri? url,
+    String customerId = '',
+    String apiKey = '',
+    http.Client? httpClient,
+    StreamUser? user,
+    Future<String> Function()? token,
+    String Function(ToolCall call, Object error)? onToolError,
+    Future<String?> Function()? defaultTimezone,
+  }) {
+    if ((user == null) != (token == null)) {
+      throw ArgumentError('pass both user and token, or neither');
+    }
+    if (user != null && user.id.isEmpty) {
+      throw ArgumentError.value(user.id, 'user.id', 'a user needs an id');
+    }
+    final agents = StreamAgents.withBackend(
+      Backend(
+        url: url,
+        customerId: customerId,
+        apiKey: apiKey,
+        httpClient: httpClient,
+        onToolError: onToolError,
+        defaultTimezone: defaultTimezone,
+      ),
+    );
+    if (user != null && token != null) {
+      agents.setUser(user, token: token);
+    }
+    return agents;
+  }
 
   StreamAgents.withBackend(this.backend) {
     // ignore: invalid_use_of_internal_member
@@ -55,6 +86,17 @@ final class StreamAgents {
 
   /// What agents said they would do for this user later: reminders, check-ins, reports.
   late final ScheduledTasks scheduledTasks;
+
+  /// Formats a tool failure into the error string sent back to the model, or null to use the
+  /// SDK's default message.
+  String Function(ToolCall call, Object error)? get onToolError => backend.onToolError;
+  set onToolError(String Function(ToolCall call, Object error)? handler) =>
+      backend.onToolError = handler;
+
+  /// Resolves the device's IANA timezone when a session is opened without an explicit
+  /// [SessionOptions.timezone], or null to send none.
+  Future<String?> Function()? get defaultTimezone => backend.defaultTimezone;
+  set defaultTimezone(Future<String?> Function()? provider) => backend.defaultTimezone = provider;
 
   /// One agent, by the name its config was stored under.
   Agent agent(String name) => Agent._(this, name);
@@ -150,6 +192,16 @@ final class StreamAgents {
 
   /// Closes the HTTP client, if this created it. Sessions close on their own.
   void close() => backend.close();
+
+  /// Disconnects any Stream clients built for sessions and closes the HTTP client, if this
+  /// created it.
+  Future<void> dispose() async {
+    try {
+      await disconnect();
+    } finally {
+      close();
+    }
+  }
 }
 
 /// One agent: its conversations, and holding a new one.

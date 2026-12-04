@@ -74,6 +74,7 @@ api.CreateSessionRequest createRequestOf(
   String? agent,
   String userId = '',
   bool? watch,
+  String? timezone,
 }) => api.CreateSessionRequest(
   id: _set(options.id),
   startVoice: startVoice ? true : null,
@@ -98,7 +99,7 @@ api.CreateSessionRequest createRequestOf(
       userId: _set(userId),
     ),
   },
-  timezone: _set(options.timezone),
+  timezone: _set(timezone ?? options.timezone),
   ui: options.ui,
 );
 

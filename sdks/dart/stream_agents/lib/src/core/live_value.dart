@@ -32,6 +32,13 @@ final class LiveValueController<T> implements LiveValue<T> {
       return;
     }
     _value = next;
+    if (_listeners.isEmpty) {
+      return;
+    }
+    if (_listeners.length == 1) {
+      _listeners.first.changed();
+      return;
+    }
     for (final listener in [..._listeners]) {
       listener.changed();
     }

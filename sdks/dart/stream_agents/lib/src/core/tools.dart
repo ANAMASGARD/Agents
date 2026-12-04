@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:meta/meta.dart';
 
+import 'agent_event.dart';
 import 'errors.dart';
 import 'models.dart';
 
@@ -145,6 +146,27 @@ final class AgentTool {
     approval: approval,
   );
 
+  /// A tool whose arguments [fromJson] reads into a [T] before [run] gets them, and that
+  /// answers with pictures as well as words, as [AgentTool.withPictures] does.
+  static AgentTool typedWithPictures<T>({
+    required String name,
+    required String description,
+    required T Function(Map<String, Object?> json) fromJson,
+    required Future<ToolOutput> Function(T arguments) run,
+    Map<String, Object?>? parameters,
+    String? displayTitle,
+    ToolExecutor? executor,
+    ToolApproval? approval,
+  }) => AgentTool.withPictures(
+    name: name,
+    description: description,
+    run: (arguments) async => run(fromJson(arguments)),
+    parameters: parameters,
+    displayTitle: displayTitle,
+    executor: executor,
+    approval: approval,
+  );
+
   /// A JSON Schema object for a tool whose arguments are all strings.
   ///
   /// A convenience for the common shape; for anything else, write the object yourself.
@@ -188,7 +210,20 @@ const _mostFailureUnits = 1024;
 /// as a [RangeError]'s index or an [ArgumentError]'s value, is told as `toString()` says it:
 /// an empty error would tell the model the tool worked.
 @internal
-String toolFailure(Object error) {
+String toolFailure(
+  Object error, {
+  ToolCall? call,
+  String Function(ToolCall call, Object error)? onToolError,
+}) {
+  if (onToolError != null && call != null) {
+    String? formatted;
+    try {
+      formatted = onToolError(call, error);
+    } catch (_) {
+      formatted = null;
+    }
+    return _clipped(formatted == null || formatted.isEmpty ? '${call.name} failed' : formatted);
+  }
   final message = switch (error) {
     AgentsException(:final message) => message,
     StateError(:final message) => message,
@@ -234,6 +269,20 @@ final class ToolOutput {
 
   /// What the tool shows.
   final List<AgentImage> images;
+
+  ToolOutput copyWith({String? text, List<AgentImage>? images}) =>
+      ToolOutput(text: text ?? this.text, images: images ?? this.images);
+
+  @override
+  bool operator ==(Object other) =>
+      identical(other, this) ||
+      other is ToolOutput && other.text == text && _sameImages(other.images, images);
+
+  @override
+  int get hashCode => Object.hash(text, Object.hashAll(images));
+
+  @override
+  String toString() => 'ToolOutput(text: $text, images: $images)';
 }
 
 /// A tool's question to the person whose message a call answers.
@@ -266,4 +315,45 @@ final class ToolApproval {
 
   /// The label of the button that declines it.
   final String? declineTitle;
+
+  ToolApproval copyWith({
+    String? title,
+    String? message,
+    String? reasonArgument,
+    String? allowTitle,
+    String? declineTitle,
+  }) => ToolApproval(
+    title: title ?? this.title,
+    message: message ?? this.message,
+    reasonArgument: reasonArgument ?? this.reasonArgument,
+    allowTitle: allowTitle ?? this.allowTitle,
+    declineTitle: declineTitle ?? this.declineTitle,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      identical(other, this) ||
+      other is ToolApproval &&
+          other.title == title &&
+          other.message == message &&
+          other.reasonArgument == reasonArgument &&
+          other.allowTitle == allowTitle &&
+          other.declineTitle == declineTitle;
+
+  @override
+  int get hashCode => Object.hash(title, message, reasonArgument, allowTitle, declineTitle);
+
+  @override
+  String toString() =>
+      'ToolApproval(title: $title, message: $message, reasonArgument: $reasonArgument, '
+      'allowTitle: $allowTitle, declineTitle: $declineTitle)';
+}
+
+bool _sameImages(List<AgentImage> a, List<AgentImage> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
 }
