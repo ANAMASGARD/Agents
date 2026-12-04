@@ -1,8 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:stream_agents_core/stream_agents_core.dart';
 import 'package:stream_agents/src/flutter/flutter.dart';
+import 'package:stream_agents_core/stream_agents_core.dart';
 
 void main() {
   group('FileGuestStore', () {
@@ -20,61 +20,56 @@ void main() {
 
     String pathIn(String relative) => '${tempDir.path}${Platform.pathSeparator}$relative';
 
-    test('implements GuestStore', () {
-      final store = FileGuestStore(pathIn('guest.json'));
-      expect(store, isA<GuestStore>());
-    });
+    test(
+      'persists UTF-8 payloads, creates nested dirs, overwrites atomically, and clears',
+      () async {
+        final nestedStore = FileGuestStore(pathIn('deep/nested/guest.json'));
+        expect(nestedStore, isA<GuestStore>());
 
-    test('read returns null when file does not exist', () async {
-      final store = FileGuestStore(pathIn('missing.json'));
-      expect(await store.read(), isNull);
-    });
+        const payload = '{"id":"g-1","token":"tok_αβγ_🚀","refresh_secret":"sec-1"}';
+        await nestedStore.write(payload);
+        expect(await nestedStore.read(), payload);
 
-    test('read returns null when parent directory does not exist', () async {
-      final store = FileGuestStore(pathIn('nested/dir/missing.json'));
-      expect(await store.read(), isNull);
-    });
+        // Overwriting an existing file replaces it atomically without leaving temp files behind.
+        final overwriteDir = Directory(pathIn('atomic'))..createSync();
+        final filePath = pathIn('atomic/guest.json');
+        final store = FileGuestStore(filePath);
 
-    test('write creates parent directories and persists UTF-8 payload', () async {
-      final store = FileGuestStore(pathIn('deep/nested/guest.json'));
-      const payload = '{"id":"g-1","token":"tok_αβγ_🚀","refresh_secret":"sec-1"}';
+        await store.write('{"id":"g-1","token":"first"}');
+        await store.write('{"id":"g-2","token":"second"}');
 
-      await store.write(payload);
+        expect(await store.read(), '{"id":"g-2","token":"second"}');
+        final entries = overwriteDir.listSync().map((e) => e.path).toList();
+        expect(entries, [filePath]);
 
-      expect(await store.read(), payload);
-    });
+        // Clearing deletes the file so subsequent reads return null.
+        expect(await File(filePath).exists(), isTrue);
+        await store.clear();
+        expect(await File(filePath).exists(), isFalse);
+        expect(await store.read(), isNull);
+      },
+    );
 
-    test('write overwrites existing value atomically without leaving temp files', () async {
-      final filePath = pathIn('guest.json');
-      final store = FileGuestStore(filePath);
-
-      await store.write('{"id":"g-1","token":"first"}');
-      await store.write('{"id":"g-2","token":"second"}');
-
-      expect(await store.read(), '{"id":"g-2","token":"second"}');
-      final entries = tempDir.listSync().map((e) => e.path).toList();
-      expect(entries, [filePath]);
-    });
-
-    test('clear deletes the file so subsequent reads return null', () async {
-      final filePath = pathIn('guest.json');
-      final store = FileGuestStore(filePath);
-
-      await store.write('{"id":"g-1","token":"tok"}');
-      expect(await File(filePath).exists(), isTrue);
-
-      await store.clear();
-
-      expect(await File(filePath).exists(), isFalse);
-      expect(await store.read(), isNull);
-    });
-
-    test('clear ignores missing file and missing parent directory', () async {
-      final missingFile = FileGuestStore(pathIn('absent.json'));
+    test('handles missing files, missing parent directories, and empty/corrupt files', () async {
+      final missingFile = FileGuestStore(pathIn('missing.json'));
       final missingDir = FileGuestStore(pathIn('no/such/dir/guest.json'));
 
+      expect(await missingFile.read(), isNull);
+      expect(await missingDir.read(), isNull);
       await expectLater(missingFile.clear(), completes);
       await expectLater(missingDir.clear(), completes);
+
+      // Empty and raw/corrupt file contents round-trip cleanly and can be cleared.
+      final recoveryPath = pathIn('recovery.json');
+      final recoveryStore = FileGuestStore(recoveryPath);
+      await File(recoveryPath).writeAsString('');
+      expect(await recoveryStore.read(), '');
+
+      await File(recoveryPath).writeAsString('not-valid-json{{{');
+      expect(await recoveryStore.read(), 'not-valid-json{{{');
+
+      await recoveryStore.clear();
+      expect(await recoveryStore.read(), isNull);
     });
   });
 }

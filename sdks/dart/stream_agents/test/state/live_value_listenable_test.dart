@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:stream_agents/src/state/state.dart';
 import 'package:stream_agents_core/internal.dart';
 import 'package:stream_agents_core/stream_agents_core.dart';
-import 'package:stream_agents/src/state/state.dart';
 
 /// A [LiveValue] wrapper that counts active stream subscriptions to verify leak-free lifecycle.
 final class _CountingLiveValue<T> implements LiveValue<T> {
@@ -39,24 +39,23 @@ final class _CountingLiveValue<T> implements LiveValue<T> {
 
 void main() {
   group('LiveValueListenableExtension', () {
-    test('reads value synchronously without subscribing to the stream', () {
-      final source = _CountingLiveValue<int>(42);
-      addTearDown(source.close);
-
-      final listenable = source.toValueListenable();
-
-      expect(listenable.value, 42);
-      expect(source.activeSubscriptions, 0);
-      expect(source.totalSubscriptions, 0);
-
-      source.value = 99;
-      expect(listenable.value, 99);
-      expect(source.activeSubscriptions, 0);
-    });
-
     test(
-      'subscribes on first listener, notifies on changes, and cancels on last removal',
+      'reads lazily, dedupes replay, tracks listeners, re-subscribes, and handles self-removal',
       () async {
+        // Synchronous reads do not subscribe to the underlying stream.
+        final lazySource = _CountingLiveValue<int>(42);
+        addTearDown(lazySource.close);
+        final lazyListenable = lazySource.toValueListenable();
+
+        expect(lazyListenable.value, 42);
+        expect(lazySource.activeSubscriptions, 0);
+        expect(lazySource.totalSubscriptions, 0);
+
+        lazySource.value = 99;
+        expect(lazyListenable.value, 99);
+        expect(lazySource.activeSubscriptions, 0);
+
+        // First listener subscribes, dedupes initial replay, fans out, and cancels on last removal.
         final source = _CountingLiveValue<String>('initial');
         addTearDown(source.close);
 
@@ -112,33 +111,32 @@ void main() {
         listenable.removeListener(listenerA);
         await pumpEventQueue();
         expect(source.activeSubscriptions, 0);
+
+        // Listener self-removal during notification safely unsubscribes and stops firing.
+        final selfRemoveSource = _CountingLiveValue<int>(0);
+        addTearDown(selfRemoveSource.close);
+
+        final selfRemoveListenable = selfRemoveSource.toValueListenable();
+        var calls = 0;
+        late VoidCallback once;
+        once = () {
+          calls += 1;
+          selfRemoveListenable.removeListener(once);
+        };
+
+        selfRemoveListenable.addListener(once);
+        await pumpEventQueue();
+
+        selfRemoveSource.value = 1;
+        await pumpEventQueue();
+        expect(calls, 1);
+        expect(selfRemoveSource.activeSubscriptions, 0);
+
+        selfRemoveSource.value = 2;
+        await pumpEventQueue();
+        expect(calls, 1);
       },
     );
-
-    test('handles listener self-removal during notification safely', () async {
-      final source = _CountingLiveValue<int>(0);
-      addTearDown(source.close);
-
-      final listenable = source.toValueListenable();
-      var calls = 0;
-      late VoidCallback once;
-      once = () {
-        calls += 1;
-        listenable.removeListener(once);
-      };
-
-      listenable.addListener(once);
-      await pumpEventQueue();
-
-      source.value = 1;
-      await pumpEventQueue();
-      expect(calls, 1);
-      expect(source.activeSubscriptions, 0);
-
-      source.value = 2;
-      await pumpEventQueue();
-      expect(calls, 1);
-    });
   });
 
   group('LiveValueBuilder', () {

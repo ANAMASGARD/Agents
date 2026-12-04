@@ -3,9 +3,9 @@ import 'dart:io';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:stream_agents_core/stream_agents_core.dart';
 import 'package:stream_agents/src/state/state.dart';
 import 'package:stream_agents/src/ui/ui.dart';
+import 'package:stream_agents_core/stream_agents_core.dart';
 import 'package:stream_chat_flutter_ai/stream_chat_flutter_ai.dart';
 
 import 'support/fake_router.dart';
@@ -16,7 +16,7 @@ void main() {
 
   group('AgentVoiceView', () {
     testWidgets(
-      'renders orb and wave visualizers in plain MaterialApp and handles default controls',
+      'renders orb and wave styles, handles default controls, and falls back to camera placeholder',
       (tester) async {
         final agents = StreamAgents(url: Uri.parse('http://127.0.0.1:1'), customerId: 'acme');
         final voice = AIVoiceController.standalone(agents: agents);
@@ -65,6 +65,27 @@ void main() {
 
         expect(find.byType(AIVoiceWaveView), findsOneWidget);
         expect(find.byType(AIVoiceGlowView), findsNothing);
+
+        // AgentCameraPreview renders placeholder (or SizedBox.shrink) when camera is off/unjoined.
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: AgentCameraPreview(
+                voice: voice,
+                placeholder: const Text('Camera Off Placeholder'),
+              ),
+            ),
+          ),
+        );
+        expect(find.text('Camera Off Placeholder'), findsOneWidget);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(body: AgentCameraPreview(voice: voice)),
+          ),
+        );
+        expect(find.text('Camera Off Placeholder'), findsNothing);
+        expect(find.byType(ClipRRect), findsNothing);
 
         await tester.pumpWidget(const SizedBox.shrink());
         voice.dispose();
@@ -132,39 +153,6 @@ void main() {
         agents.close();
         await router.close();
       });
-    });
-  });
-
-  group('AgentCameraPreview', () {
-    testWidgets('renders placeholder (or SizedBox.shrink) when camera is off or not joined', (
-      tester,
-    ) async {
-      final agents = StreamAgents(url: Uri.parse('http://127.0.0.1:1'), customerId: 'acme');
-      final voice = AIVoiceController.standalone(agents: agents);
-
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: AgentCameraPreview(
-              voice: voice,
-              placeholder: const Text('Camera Off Placeholder'),
-            ),
-          ),
-        ),
-      );
-      expect(find.text('Camera Off Placeholder'), findsOneWidget);
-
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(body: AgentCameraPreview(voice: voice)),
-        ),
-      );
-      expect(find.text('Camera Off Placeholder'), findsNothing);
-      expect(find.byType(ClipRRect), findsNothing);
-
-      await tester.pumpWidget(const SizedBox.shrink());
-      voice.dispose();
-      agents.close();
     });
   });
 }
