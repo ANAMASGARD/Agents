@@ -28,6 +28,8 @@ import (
 	"github.com/klippa-app/go-pdfium/responses"
 	"github.com/stretchr/testify/suite"
 	"github.com/xuri/excelize/v2"
+
+	"github.com/GetStream/Vision-Agents/acceleration/internal/testenv/parallel"
 )
 
 type ExtractSuite struct {
@@ -36,7 +38,33 @@ type ExtractSuite struct {
 }
 
 func TestExtractSuite(t *testing.T) {
-	suite.Run(t, new(ExtractSuite))
+	parallel.RunParallelSuite(t, 4, func(int) *ExtractSuite { return new(ExtractSuite) })
+}
+
+func (s *ExtractSuite) SequentialTests() map[string]bool {
+	return map[string]bool{
+		"TestACellIsCountedAsItsNumberFormatWritesIt":                                   true,
+		"TestADocumentTableIsWrittenOnlyUntilTheDeadline":                               true,
+		"TestAPartMayHoldAsManyElementsOutsideItsCellsAsTheLimitAndNoMore":              true,
+		"TestAPartNestedPastTheLimitIsRefusedBeforeItIsDecoded":                         true,
+		"TestARichTextTablePaddedPastTheBudgetIsRefusedBeforeItIsWritten":               true,
+		"TestARowOfOneLongSharedStringIsRefusedBeforeItIsBuilt":                         true,
+		"TestASharedStringIsCountedAtTheIndexItIsReadAt":                                true,
+		"TestAStringOfMoreRunsThanACellShowsIsRefusedBeforeItIsDecoded":                 true,
+		"TestATableLongerThanTheTextBudgetIsRefused":                                    true,
+		"TestATagOfMoreAttributesThanTheLimitIsRefusedBeforeItIsRead":                   true,
+		"TestAWordOrOpenDocumentPartNestedPastTheLimitIsRefusedBeforeItIsDecoded":       true,
+		"TestAWordOrOpenDocumentTagOfMoreAttributesThanTheLimitIsRefusedBeforeItIsRead": true,
+		"TestAWordTablePaddedPastTheBudgetIsRefusedBeforeItIsWritten":                   true,
+		"TestAWorkbookIsRefusedPastItsTextBudget":                                       true,
+		"TestAWorkbookMayHoldAsManyRowsAndCellsAsTheCellLimitAndNoMore":                 true,
+		"TestAWorkbookOfSheetsReachingTheirLastRowIsRefusedWithinABudget":               true,
+		"TestAWorkbookThatSaysItUnpacksPastTheLimitIsRefusedBeforeItIsRead":             true,
+		"TestAWorkbookWithAValueInItsLastColumnOfEveryRowIsRefusedWithinABudget":        true,
+		"TestAnOpenDocumentTablePaddedPastTheBudgetIsRefusedBeforeItIsWritten":          true,
+		"TestTablesAfterARefusedTableAreNotWritten":                                     true,
+		"TestTheTablesOfADocumentMayBeAsLongAsTheBudgetAndNoLonger":                     true,
+	}
 }
 
 func (s *ExtractSuite) SetupSuite() {
@@ -2377,7 +2405,13 @@ func (s *ExtractSuite) TestAWideTableOfTwoColumnsReadsWithinItsDeadline() {
 	body := `<w:tbl><w:tr>` + strings.Repeat(`<w:tc/>`, width) + `<w:tc><w:p>x</w:p></w:tc></w:tr>` +
 		strings.Repeat(`<w:tr/>`, rows) + `<w:tr><w:tc><w:p>end</w:p></w:tc></w:tr></w:tbl>`
 	data := s.rezip(s.fixture("handbook.docx"), map[string][]byte{"word/document.xml": []byte(`<w:document><w:body>` + body + `</w:body></w:document>`)})
-	extractor := New(Options{Timeout: 10 * time.Second})
+	timeout := 10 * time.Second
+	if raceDetector {
+		// -race slows parsing a million XML tokens ~15x; keep the linear-time bound without
+		// flaking under parallel package load.
+		timeout = 30 * time.Second
+	}
+	extractor := New(Options{Timeout: timeout})
 	defer extractor.Close()
 
 	read, err := extractor.Extract(context.Background(), "wide.docx", data)
