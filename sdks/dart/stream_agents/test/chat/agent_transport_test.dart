@@ -5,6 +5,7 @@ import 'package:image/image.dart' as img;
 import 'package:stream_chat/stream_chat.dart' as stream;
 import 'package:stream_chat_flutter_ai/stream_chat_flutter_ai.dart';
 import 'package:stream_agents/src/chat/chat.dart';
+import 'package:stream_agents/src/chat/photos.dart';
 import 'package:stream_agents/src/core/core.dart';
 
 import 'support/router.dart';
@@ -160,6 +161,106 @@ void main() {
 
         await until(() => conversation.messages.lastOrNull?.text == 'It ships on Friday.');
       });
+
+      test('coalesces simultaneous messagesStream and messageUpdated into one publish', () async {
+        final channel = channelOf([
+          _reply('m1', generating: true, attachments: [_thinking]),
+        ]);
+        final conversation = conversationOf(AgentTransport(session, channel));
+        await pumpEventQueue();
+
+        var notifications = 0;
+        conversation.addListener(() => notifications++);
+
+        update(
+          channel.cid!,
+          _reply(
+            'm1',
+            text: 'Checking now.',
+            generating: true,
+            attachments: [_thinking],
+            reasoning: (0, 'Checking the policy.'),
+          ),
+        );
+        await pumpEventQueue();
+
+        expect(notifications, 1);
+        final reply = conversation.messages.single;
+        expect(reply.text, 'Checking now.');
+        expect(reply.reasoningText(reply.parts.single.reasoning!), 'Checking the policy.');
+      });
+
+      test('invalidates cached reply when live reasoning grows on the same message', () async {
+        final initial = _reply('m1', generating: true, attachments: [_thinking]);
+        final channel = channelOf([initial]);
+        final conversation = conversationOf(AgentTransport(session, channel));
+        await pumpEventQueue();
+
+        final before = conversation.messages.single;
+        update(
+          channel.cid!,
+          _reply(
+            'm1',
+            generating: true,
+            attachments: [_thinking],
+            reasoning: (0, 'First thought.'),
+          ),
+        );
+        await pumpEventQueue();
+        final afterFirst = conversation.messages.single;
+        expect(afterFirst, isNot(before));
+        expect(afterFirst.reasoningText(afterFirst.parts.single.reasoning!), 'First thought.');
+
+        // Even when the channel message itself keeps the same text, a new reasoning window
+        // produces a distinct AgentMessage snapshot.
+        update(
+          channel.cid!,
+          _reply(
+            'm1',
+            generating: true,
+            attachments: [_thinking],
+            reasoning: (14, ' Second thought.'),
+          ),
+        );
+        await pumpEventQueue();
+        final afterSecond = conversation.messages.single;
+        expect(afterSecond, isNot(afterFirst));
+        expect(
+          afterSecond.reasoningText(afterSecond.parts.single.reasoning!),
+          'First thought. Second thought.',
+        );
+      });
+
+      test('memoizes unchanged incognito turns across streaming updates', () async {
+        final conversation = conversationOf(AgentTransport(session, null));
+        final socket = await router.socket;
+
+        socket
+          ..send('{"type":"responding","turn_id":"t1"}')
+          ..send(
+            '{"pending_work":false,"type":"responded","turn_id":"t1",'
+            '"text":"First answer.","time_to_first_token_ms":50}',
+          );
+        await until(() => conversation.messages.lastOrNull?.text == 'First answer.');
+        final firstTurn = conversation.messages.single;
+
+        // Start a user turn and stream a second reply.
+        await session.responses.create('Follow up');
+        await until(() => conversation.messages.length == 2);
+        final userTurn = conversation.messages.last;
+        expect(conversation.messages.first, same(firstTurn));
+
+        socket
+          ..send('{"type":"responding","turn_id":"t2"}')
+          ..send(
+            '{"pending_work":false,"type":"responded","turn_id":"t2",'
+            '"text":"Second answer.","time_to_first_token_ms":50}',
+          );
+        await until(() => conversation.messages.lastOrNull?.text == 'Second answer.');
+
+        expect(conversation.messages[0], same(firstTurn));
+        expect(conversation.messages[1], same(userTurn));
+      });
     });
 
     group('says the agent is', () {
@@ -289,6 +390,179 @@ void main() {
           ),
           throwsA(isA<ConfigurationException>()),
         );
+        expect(router.asked, isEmpty);
+      });
+
+      test('with options from requestBuilder', () async {
+        final transport = AgentTransport(
+          session,
+          channelOf(),
+          requestBuilder: (request) => AgentRequestOptions(
+            maxOutputTokens: 256,
+            reasoningEffort: 'high',
+            uiAction: {'v': 1, 'name': 'choose', 'text_seen': request.text},
+          ),
+        );
+        addTearDown(transport.disconnect);
+
+        await transport.send(
+          AIConversationRequest(
+            kind: AIConversationRequestKind.message,
+            text: 'Compare plans',
+            messageId: 'q1',
+          ),
+        );
+
+        expect(router.asked.single, {
+          'text': 'Compare plans',
+          'max_output_tokens': 256,
+          'reasoning_effort': 'high',
+          'ui_action': {'v': 1, 'name': 'choose', 'text_seen': 'Compare plans'},
+          'request_id': isA<String>(),
+        });
+      });
+
+      test('encodes multiple photos concurrently while preserving order', () async {
+        final sizes = [(100, 50), (200, 100), (300, 150), (400, 200), (500, 250)];
+        final images = await Photos.sources([for (final (w, h) in sizes) _png(w, h)]);
+
+        expect([
+          for (final image in images)
+            () {
+              final decoded = img.decodeJpg(_bytesOf(image.url))!;
+              return (decoded.width, decoded.height);
+            }(),
+        ], sizes);
+      });
+
+      test('Photos.trySources reports per-file failures in original order', () async {
+        final bad1 = XFile.fromData(Uint8List.fromList([1, 2, 3]), name: 'notes.pdf');
+        final bad2 = XFile.fromData(Uint8List.fromList([4, 5, 6]), name: 'broken.bin');
+        final result = await Photos.trySources([
+          _png(120, 60),
+          bad1,
+          _png(240, 120),
+          bad2,
+          _png(360, 180),
+        ]);
+
+        expect(result.failed, [same(bad1), same(bad2)]);
+        expect(
+          [
+            for (final image in result.images)
+              () {
+                final decoded = img.decodeJpg(_bytesOf(image.url))!;
+                return (decoded.width, decoded.height);
+              }(),
+          ],
+          [(120, 60), (240, 120), (360, 180)],
+        );
+        expect(await Photos.trySources(const []), (
+          images: const <AgentImage>[],
+          failed: const <XFile>[],
+        ));
+      });
+    });
+
+    group('rate', () {
+      test('delegates reply ratings to onRate', () async {
+        final ratings = <(String, AIMessageRating?)>[];
+        final channel = channelOf([_reply('m1', text: 'It ships on Friday.')]);
+        final conversation = conversationOf(
+          AgentTransport(
+            session,
+            channel,
+            onRate: (reply, rating) async => ratings.add((reply.id, rating)),
+          ),
+        );
+        final reply = conversation.messages.single;
+
+        conversation.rate(reply, AIMessageRating.positive);
+        await until(() => ratings.length == 1);
+
+        conversation.rate(reply, null);
+        await until(() => ratings.length == 2);
+
+        expect(ratings, [('m1', AIMessageRating.positive), ('m1', null)]);
+      });
+
+      test('is a no-op when onRate is omitted', () async {
+        final transport = AgentTransport(session, channelOf([_reply('m1')]));
+        addTearDown(transport.disconnect);
+        final reply = AgentMessage.fromMessage(_reply('m1'), LiveReasoning());
+
+        await transport.rate(reply, AIMessageRating.negative);
+      });
+    });
+
+    group('sendUIAction', () {
+      const action = AIUIAction(
+        messageId: 'm1',
+        format: AIUIFormat.openUI,
+        name: 'select_option',
+        label: 'Reserve table T2',
+        payload: {'table': 'T2'},
+      );
+
+      test('sends immediately when no reply is generating', () async {
+        final transport = AgentTransport(session, channelOf([_reply('m1', text: 'Pick a table.')]));
+        addTearDown(transport.disconnect);
+
+        await transport.sendUIAction(action);
+
+        expect(router.asked.single['text'], 'Reserve table T2');
+        expect(router.asked.single['ui_action'], action.toJson());
+      });
+
+      test('waits until a generating channel reply finishes before sending', () async {
+        final channel = channelOf([_reply('m1', generating: true)]);
+        final transport = AgentTransport(session, channel);
+        addTearDown(transport.disconnect);
+
+        final sending = transport.sendUIAction(action);
+        await pumpEventQueue();
+        expect(router.asked, isEmpty);
+
+        update(channel.cid!, _reply('m1', text: 'Pick a table.', generating: false));
+        await sending;
+
+        expect(router.asked.single['text'], 'Reserve table T2');
+        expect(router.asked.single['ui_action'], action.toJson());
+      });
+
+      test('waits until a generating incognito turn finishes before sending', () async {
+        final transport = AgentTransport(session, null);
+        addTearDown(transport.disconnect);
+        final socket = await router.socket;
+
+        socket.send('{"type":"responding","turn_id":"t1"}');
+        await until(() => session.turnMessages.any((turn) => turn.isGenerating));
+
+        final sending = transport.sendUIAction(action);
+        await pumpEventQueue();
+        expect(router.asked, isEmpty);
+
+        socket.send(
+          '{"pending_work":false,"type":"responded","turn_id":"t1",'
+          '"text":"Pick a table.","time_to_first_token_ms":50}',
+        );
+        await sending;
+
+        expect(router.asked.single['text'], 'Reserve table T2');
+        expect(router.asked.single['ui_action'], action.toJson());
+      });
+
+      test('completes cleanly without sending if disconnected while waiting', () async {
+        final channel = channelOf([_reply('m1', generating: true)]);
+        final transport = AgentTransport(session, channel);
+
+        final sending = transport.sendUIAction(action);
+        await pumpEventQueue();
+        expect(router.asked, isEmpty);
+
+        transport.disconnect();
+        await sending;
+
         expect(router.asked, isEmpty);
       });
     });
@@ -524,6 +798,33 @@ void main() {
       addTearDown(conversation.dispose);
 
       expect(conversation.actions, AIConversationActions.rate);
+    });
+
+    test('aiConversation forwards a caller-supplied composer', () async {
+      final composer = ChatComposerController();
+      addTearDown(composer.dispose);
+      final conversation = await aiConversation(session, composer: composer);
+      addTearDown(conversation.dispose);
+
+      expect(conversation.composer, same(composer));
+    });
+
+    test('SessionConversation.toAIConversation forwards options to aiConversation', () async {
+      final composer = ChatComposerController();
+      addTearDown(composer.dispose);
+      final conversation = await session.toAIConversation(
+        composer: composer,
+        requestBuilder: (_) => const AgentRequestOptions(maxOutputTokens: 128),
+      );
+      addTearDown(conversation.dispose);
+
+      expect(conversation.composer, same(composer));
+      expect(conversation.actions, AIConversationActions.rate);
+
+      conversation.send('Hello from extension');
+      await until(() => router.asked.length == 1);
+      expect(router.asked.single['text'], 'Hello from extension');
+      expect(router.asked.single['max_output_tokens'], 128);
     });
   });
 }

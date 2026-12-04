@@ -125,6 +125,19 @@ void main() {
       );
     });
 
+    test('a reply whose reasoning revision changed is a different message', () {
+      final reasoning = LiveReasoning();
+      final message = _reply('m1', extraData: {'generating': true});
+
+      final before = AgentMessage.fromMessage(message, reasoning, reasoningRevision: 1);
+      final sameRev = AgentMessage.fromMessage(message, reasoning, reasoningRevision: 1);
+      final after = AgentMessage.fromMessage(message, reasoning, reasoningRevision: 2);
+
+      expect(before, sameRev);
+      expect(before.hashCode, sameRev.hashCode);
+      expect(before, isNot(after));
+    });
+
     test('a photo whose URL does not read is left out', () {
       final message = stream.Message(
         id: 'q1',

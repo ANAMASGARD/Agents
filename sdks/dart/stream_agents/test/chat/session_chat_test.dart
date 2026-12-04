@@ -341,6 +341,36 @@ void main() {
 
       expect(reasoning[(message: 'reply', step: 'r1')], isNull);
     });
+
+    test('revisionOf starts at zero and increments only when new thinking is appended', () {
+      expect(reasoning.revisionOf('reply'), 0);
+
+      window('Checking the policy', 0);
+      expect(reasoning.revisionOf('reply'), 1);
+
+      // Duplicate / fully overlapping window adds nothing and leaves revision unchanged.
+      window('policy', 13);
+      expect(reasoning.revisionOf('reply'), 1);
+
+      // Empty window or invalid offset adds nothing and leaves revision unchanged.
+      window('', 19);
+      window('forged', -1);
+      expect(reasoning.revisionOf('reply'), 1);
+
+      // Appending fresh text increments the revision for this message only.
+      window('policy, which allows 30 days', 13);
+      expect(reasoning.revisionOf('reply'), 2);
+      expect(reasoning.revisionOf('other'), 0);
+
+      // A second step on the same message also increments that message's revision.
+      window('Step two.', 0, 'r2');
+      expect(reasoning.revisionOf('reply'), 3);
+
+      // Another message has its own independent revision counter.
+      window('Other reply.', 0, 'r1', 'other');
+      expect(reasoning.revisionOf('other'), 1);
+      expect(reasoning.revisionOf('reply'), 3);
+    });
   });
 
   group('LiveUI', () {
