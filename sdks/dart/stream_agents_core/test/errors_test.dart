@@ -6,24 +6,17 @@ import 'package:stream_agents_core/stream_agents_core.dart';
 
 void main() {
   group('TransportException', () {
-    test('says what failed in its own words, without its type name', () {
-      const failure = TransportException(HttpException('backend unavailable'));
+    test('formats IO, HTTP client, and plain exceptions without type names or URLs', () {
+      const httpFailure = TransportException(HttpException('backend unavailable'));
+      expect(httpFailure.message, 'could not get through: backend unavailable');
 
-      expect(failure.message, 'could not get through: backend unavailable');
-    });
-
-    test('says what the HTTP client failed with, without the URL it adds', () {
-      final failure = TransportException(
+      final clientFailure = TransportException(
         http.ClientException('Connection closed', Uri.parse('http://router/v1?api_key=k')),
       );
+      expect(clientFailure.message, 'could not get through: Connection closed');
 
-      expect(failure.message, 'could not get through: Connection closed');
-    });
-
-    test('says what an app\'s plain Exception says, without its type name', () {
-      final failure = TransportException(Exception('the token service is down'));
-
-      expect(failure.message, 'could not get through: the token service is down');
+      final plainFailure = TransportException(Exception('the token service is down'));
+      expect(plainFailure.message, 'could not get through: the token service is down');
     });
   });
 }
