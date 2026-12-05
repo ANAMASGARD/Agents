@@ -247,7 +247,10 @@ type Manager struct {
 	// kickScheduler wakes the scheduled-task worker after a scheduling tool
 	// makes or changes a task (SetSchedulerKick); nil where no worker runs.
 	kickScheduler func()
-	closed        bool
+	// templates sends WhatsApp templates for a thread. It is set with SetWhatsAppTemplates; while it
+	// is nil, no session offers the tool.
+	templates WhatsAppTemplates
+	closed    bool
 	// stopping is set as Shutdown starts.
 	stopping atomic.Bool
 	// closing counts the sessions taken off the map whose Close has not returned. They are
@@ -845,6 +848,20 @@ func (m *Manager) Create(ctx context.Context, spec Spec) (_ *Session, failure er
 		scheduling.approvals.wait = m.options.Connectors.ApprovalWait
 		scheduling.approvals.poll = m.options.Connectors.LoginPoll
 		created.scheduling = scheduling
+	}
+	templates, offered, err := m.templateRunner(ctx, spec, tools, conv)
+	if err != nil {
+		// The template tool is optional, so a failed lookup opens the session without it rather
+		// than leave the person's message unanswered.
+		m.logger.Warn("could not read the WhatsApp templates of a thread's line; the session opens without send_whatsapp_template",
+			"session", created.id, "channel", spec.ThreadChannel, "error", err)
+		created.templatesUnread = true
+	}
+	if templates != nil {
+		tools = append(tools, offered...)
+		templates.next = runner
+		runner = templates
+		created.templates = templates
 	}
 	// The dispatcher goes in front, so the names it opened are its own whatever else the
 	// session offers.
