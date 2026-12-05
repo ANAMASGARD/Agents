@@ -353,10 +353,8 @@ class AgentChatView extends StatelessWidget {
               ],
             );
 
-            if (backgroundColor case final bg?) {
-              layout = ColoredBox(color: bg, child: layout);
-            }
-            return layout;
+            final effectiveBg = backgroundColor ?? context.streamColorScheme.backgroundApp;
+            return ColoredBox(color: effectiveBg, child: layout);
           },
         ),
       ),
@@ -510,7 +508,9 @@ class AgentComposer extends StatelessWidget {
     if (voiceCallback == null) {
       row = composer;
     } else {
-      final colors = context.streamColorScheme;
+      final isDark = Theme.of(context).brightness == Brightness.dark;
+      final voiceBg = isDark ? const Color(0xFFFFFFFF) : const Color(0xFF1A1B25);
+      final voiceFg = isDark ? const Color(0xFF000000) : const Color(0xFFFFFFFF);
       row = Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
@@ -518,12 +518,12 @@ class AgentComposer extends StatelessWidget {
           Padding(
             padding: EdgeInsets.only(right: context.streamSpacing.md),
             child: Material(
-              color: colors.accentPrimary,
+              color: voiceBg,
               shape: const CircleBorder(),
               clipBehavior: Clip.antiAlias,
               child: IconButton(
                 tooltip: 'Start voice',
-                icon: Icon(Icons.graphic_eq_rounded, color: colors.textOnAccent),
+                icon: Icon(Icons.graphic_eq_rounded, color: voiceFg),
                 onPressed: voiceCallback,
               ),
             ),

@@ -2,6 +2,8 @@
 import 'package:flutter/material.dart';
 import 'package:stream_chat_flutter_ai/stream_chat_flutter_ai.dart';
 
+import 'stream_agents_theme.dart';
+
 /// Ensures a [StreamTheme] extension is registered on the ambient [ThemeData].
 ///
 /// If an ancestor [Theme] already carries a [StreamTheme], [child] is returned directly.
@@ -26,10 +28,21 @@ class EnsureStreamTheme extends StatelessWidget {
   Widget build(BuildContext context) {
     final content = builder != null ? Builder(builder: builder!) : child!;
     final theme = Theme.of(context);
-    if (theme.extension<StreamTheme>() != null) return content;
-    final streamTheme = StreamTheme(brightness: theme.brightness);
+    final hasStream = theme.extension<StreamTheme>() != null;
+    final hasAi = theme.extension<AITheme>() != null;
+    if (hasStream && hasAi) return content;
+
+    final defaults = theme.brightness == Brightness.dark
+        ? StreamAgentsThemeData.dark()
+        : StreamAgentsThemeData.light();
     return Theme(
-      data: theme.copyWith(extensions: [...theme.extensions.values, streamTheme]),
+      data: theme.copyWith(
+        extensions: [
+          ...theme.extensions.values,
+          if (!hasStream) defaults.resolvedStreamTheme,
+          if (!hasAi) defaults.resolvedAiTheme,
+        ],
+      ),
       child: content,
     );
   }

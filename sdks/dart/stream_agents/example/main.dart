@@ -9,7 +9,13 @@ import 'package:stream_agents/stream_agents.dart';
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   StreamAgentsFlutter.ensureInitialized();
-  runApp(const MaterialApp(home: Example()));
+  runApp(
+    MaterialApp(
+      theme: StreamAgentsThemeData.light().toThemeData(),
+      darkTheme: StreamAgentsThemeData.dark().toThemeData(),
+      home: const Example(),
+    ),
+  );
 }
 
 class Example extends StatefulWidget {

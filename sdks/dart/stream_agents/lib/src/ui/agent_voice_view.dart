@@ -291,10 +291,8 @@ class _AgentVoiceViewState extends State<AgentVoiceView> {
             ),
           );
 
-          if (widget.backgroundColor case final bg?) {
-            content = ColoredBox(color: bg, child: content);
-          }
-          return content;
+          final effectiveBg = widget.backgroundColor ?? context.streamColorScheme.backgroundApp;
+          return ColoredBox(color: effectiveBg, child: content);
         },
       ),
     );
@@ -531,8 +529,8 @@ class AgentVoiceControls extends StatelessWidget {
         _ControlButton(
           icon: current.isMuted ? Icons.mic_off_rounded : Icons.mic_rounded,
           tooltip: current.isMuted ? 'Unmute' : 'Mute',
-          backgroundColor: current.isMuted ? activeBg : defaultBg,
-          foregroundColor: current.isMuted ? activeFg : defaultFg,
+          backgroundColor: current.isMuted ? endBg : defaultBg,
+          foregroundColor: current.isMuted ? endFg : defaultFg,
           isSelected: current.isMuted,
           onPressed: () => unawaited(voice.toggleMute()),
         ),

@@ -7,9 +7,11 @@ import 'agent_voice_theme.dart';
 
 /// Unified theme configuration for Stream Agents UI widgets.
 ///
-/// Combines Material [ColorScheme], [StreamTheme], [AITheme], and [AgentVoiceTheme] into a single
-/// immutable configuration object so applications can theme chat, voice, and agent components
-/// consistently with one call.
+/// Combines Material [ColorScheme], flat [AppBarTheme], [StreamTheme], [AITheme], and
+/// [AgentVoiceTheme] into a single immutable configuration object aligned with Stream's SDK UI Kit
+/// ("Monochrome + Blue Spark": Stream Blue `#005FFF` light / `#4586FF` dark, crisp
+/// `#FFFFFF`/`#000000` canvases, subtle slate monochrome bubbles, weights 400 & 500, and Stream
+/// Video red `#D90D10`/`#FC526A` mute and end-call controls).
 ///
 /// Register [extensions] directly on a [MaterialApp]'s [ThemeData], convert with [toThemeData],
 /// or wrap a subtree in [StreamAgentsTheme].
@@ -28,13 +30,26 @@ final class StreamAgentsThemeData {
     this.errorColor,
   });
 
-  /// Curated light palette aligned with Stream AI defaults (`#0169CC` primary, white surfaces).
+  /// Stream Blue primary accent in light mode (`--blue-500`).
+  static const Color streamBlue = Color(0xFF005FFF);
+
+  /// Stream Blue primary accent in dark mode (`--blue-400`).
+  static const Color streamBlueDark = Color(0xFF4586FF);
+
+  /// Stream Video error / muted / end-call red in light mode (`--red-500`).
+  static const Color streamRed = Color(0xFFD90D10);
+
+  /// Stream Video error / muted / end-call red in dark mode.
+  static const Color streamRedDark = Color(0xFFFC526A);
+
+  /// Curated light palette aligned with Stream's monochrome + blue spark SDK UI Kit (`#005FFF`
+  /// primary, `#FFFFFF` canvas, `#F6F8FA` user bubbles, `#EBEEF1` surfaces).
   factory StreamAgentsThemeData.light({
-    Color primary = _defaultLightPrimary,
+    Color primary = streamBlue,
     Color? secondary,
-    Color background = Colors.white,
-    Color surface = Colors.white,
-    Color error = _defaultError,
+    Color background = const Color(0xFFFFFFFF),
+    Color surface = const Color(0xFFEBEEF1),
+    Color error = streamRed,
     StreamTheme? streamTheme,
     AITheme? aiTheme,
     AgentVoiceTheme? voiceTheme,
@@ -50,13 +65,14 @@ final class StreamAgentsThemeData {
     errorColor: error,
   );
 
-  /// Curated dark palette aligned with Stream AI defaults (`#339CFF` primary, `#212121` surfaces).
+  /// Curated dark palette aligned with Stream's monochrome + blue spark SDK UI Kit (`#4586FF`
+  /// primary, `#000000` canvas, `#1C1C1C` user bubbles, `#323232` surfaces).
   factory StreamAgentsThemeData.dark({
-    Color primary = _defaultDarkPrimary,
+    Color primary = streamBlueDark,
     Color? secondary,
-    Color background = _defaultDarkSurface,
-    Color surface = _defaultDarkSurface,
-    Color error = _defaultError,
+    Color background = const Color(0xFF000000),
+    Color surface = const Color(0xFF323232),
+    Color error = streamRedDark,
     StreamTheme? streamTheme,
     AITheme? aiTheme,
     AgentVoiceTheme? voiceTheme,
@@ -86,10 +102,12 @@ final class StreamAgentsThemeData {
     AITheme? aiTheme,
     AgentVoiceTheme? voiceTheme,
   }) {
-    final effectiveError = error ?? _defaultError;
+    final isDark = brightness == Brightness.dark;
+    final effectiveError = error ?? (isDark ? streamRedDark : streamRed);
     final seeded = StreamColorScheme.fromSeed(brand: primary, brightness: brightness);
     final colorScheme = _applyPalette(
       seeded,
+      brightness: brightness,
       primary: primary,
       error: effectiveError,
       background: background,
@@ -101,6 +119,7 @@ final class StreamAgentsThemeData {
             userColors: voiceUserColors ?? voiceTheme.userColors,
           )
         : _buildVoiceTheme(
+            brightness: brightness,
             primary: primary,
             secondary: secondary,
             error: effectiveError,
@@ -120,11 +139,6 @@ final class StreamAgentsThemeData {
       errorColor: effectiveError,
     );
   }
-
-  static const Color _defaultLightPrimary = Color(0xFF0169CC);
-  static const Color _defaultDarkPrimary = Color(0xFF339CFF);
-  static const Color _defaultDarkSurface = Color(0xFF212121);
-  static const Color _defaultError = Color(0xFFE02E2A);
 
   /// Overall light or dark mode for this theme.
   final Brightness brightness;
@@ -156,28 +170,65 @@ final class StreamAgentsThemeData {
   /// The resolved [StreamTheme] extension derived from this configuration.
   StreamTheme get resolvedStreamTheme {
     if (streamTheme case final explicit?) return explicit;
-    final baseScheme = brightness == Brightness.dark
-        ? StreamColorScheme.dark()
-        : StreamColorScheme.light();
+    final isDark = brightness == Brightness.dark;
+    final baseScheme = isDark ? StreamColorScheme.dark() : StreamColorScheme.light();
     return StreamTheme(
       brightness: brightness,
       colorScheme: _applyPalette(
         baseScheme,
-        primary: primaryColor,
-        error: errorColor,
-        background: backgroundColor,
-        surface: surfaceColor,
+        brightness: brightness,
+        primary: primaryColor ?? (isDark ? streamBlueDark : streamBlue),
+        error: errorColor ?? (isDark ? streamRedDark : streamRed),
+        background: backgroundColor ?? (isDark ? const Color(0xFF000000) : const Color(0xFFFFFFFF)),
+        surface: surfaceColor ?? (isDark ? const Color(0xFF323232) : const Color(0xFFEBEEF1)),
       ),
     );
   }
 
-  /// The resolved [AITheme] extension derived from this configuration.
-  AITheme get resolvedAiTheme => aiTheme ?? const AITheme();
+  /// The resolved [AITheme] extension derived from this configuration (monochrome user bubbles,
+  /// outlined composer and chips, and Stream Blue send actions).
+  AITheme get resolvedAiTheme {
+    if (aiTheme case final explicit?) return explicit;
+    final isDark = brightness == Brightness.dark;
+    final accent = primaryColor ?? (isDark ? streamBlueDark : streamBlue);
+    final danger = errorColor ?? (isDark ? streamRedDark : streamRed);
+    return AITheme(
+      conversationTheme: ConversationThemeData(
+        userMessageBackgroundColor: isDark ? const Color(0xFF1C1C1C) : const Color(0xFFF6F8FA),
+        userMessageTextStyle: TextStyle(
+          color: isDark ? const Color(0xFFF8F8F8) : const Color(0xFF1A1B25),
+          fontWeight: FontWeight.w400,
+        ),
+      ),
+      composerTheme: ComposerThemeData(
+        fillColor: isDark ? const Color(0xFF1C1C1C) : const Color(0xFFFFFFFF),
+        borderColor: isDark ? const Color(0xFF323232) : const Color(0xFFD5DBE1),
+        iconColor: isDark ? const Color(0xFFF8F8F8) : const Color(0xFF1A1B25),
+        sendButtonColor: accent,
+        stopButtonColor: danger,
+        recordingButtonColor: danger,
+        actionButtonForegroundColor: _contrastColor(accent),
+      ),
+      suggestionsTheme: SuggestionsThemeData(
+        backgroundColor: isDark ? const Color(0xFF000000) : const Color(0xFFFFFFFF),
+        borderColor: isDark ? const Color(0xFF323232) : const Color(0xFFD5DBE1),
+        textStyle: TextStyle(
+          color: isDark ? const Color(0xFFD8D8D8) : const Color(0xFF414552),
+          fontWeight: FontWeight.w400,
+        ),
+      ),
+    );
+  }
 
   /// The resolved [AgentVoiceTheme] extension derived from this configuration.
   AgentVoiceTheme get resolvedVoiceTheme =>
       voiceTheme ??
-      _buildVoiceTheme(primary: primaryColor, secondary: secondaryColor, error: errorColor);
+      _buildVoiceTheme(
+        brightness: brightness,
+        primary: primaryColor,
+        secondary: secondaryColor,
+        error: errorColor,
+      );
 
   /// Theme extensions (`StreamTheme`, `AITheme`, and `AgentVoiceTheme`) ready to spread into
   /// `ThemeData(extensions: [...theme.extensions])`.
@@ -187,34 +238,65 @@ final class StreamAgentsThemeData {
     resolvedVoiceTheme,
   ];
 
-  /// Merges this theme's [ColorScheme] and [extensions] onto [base] (or a fresh light/dark
-  /// [ThemeData] matching [brightness]), preserving unrelated [ThemeExtension]s.
+  /// Merges this theme's [ColorScheme], flat [AppBarTheme], and [extensions] onto [base] (or a
+  /// fresh light/dark [ThemeData] matching [brightness]), preserving unrelated [ThemeExtension]s.
   ThemeData toThemeData({ThemeData? base}) {
-    final effectiveBase =
-        base ?? (brightness == Brightness.dark ? ThemeData.dark() : ThemeData.light());
+    final isDark = brightness == Brightness.dark;
+    final effectiveBase = base ?? (isDark ? ThemeData.dark() : ThemeData.light());
     final streamColors = resolvedStreamTheme.colorScheme;
     final effectivePrimary = primaryColor ?? streamColors.accentPrimary;
     final effectiveError = errorColor ?? streamColors.accentError;
-    final seededScheme = base != null && base.brightness == brightness
+    final bg = backgroundColor ?? streamColors.backgroundApp;
+    final surface = surfaceColor ?? streamColors.backgroundSurface;
+    final surfaceSubtle = isDark ? const Color(0xFF1C1C1C) : const Color(0xFFF6F8FA);
+    final textPrimary = isDark ? const Color(0xFFF8F8F8) : const Color(0xFF1A1B25);
+    final textSecondary = isDark ? const Color(0xFFD8D8D8) : const Color(0xFF414552);
+    final border = isDark ? const Color(0xFF323232) : const Color(0xFFD5DBE1);
+    final hairline = isDark ? const Color(0xFF1C1C1C) : const Color(0xFFEBEEF1);
+
+    final baseScheme = base != null && base.brightness == brightness
         ? base.colorScheme
-        : ColorScheme.fromSeed(seedColor: effectivePrimary, brightness: brightness);
+        : (isDark ? const ColorScheme.dark() : const ColorScheme.light());
 
     final overrideTypes = {for (final ext in extensions) ext.type};
     return effectiveBase.copyWith(
       brightness: brightness,
-      colorScheme: seededScheme.copyWith(
+      colorScheme: baseScheme.copyWith(
         brightness: brightness,
         primary: effectivePrimary,
         onPrimary: _contrastColor(effectivePrimary),
-        secondary: secondaryColor ?? seededScheme.secondary,
+        secondary: secondaryColor ?? (isDark ? const Color(0xFFFFFFFF) : const Color(0xFF1A1B25)),
         onSecondary: secondaryColor != null
             ? _contrastColor(secondaryColor!)
-            : seededScheme.onSecondary,
-        surface: surfaceColor ?? streamColors.backgroundSurface,
+            : (isDark ? const Color(0xFF000000) : const Color(0xFFFFFFFF)),
+        surface: bg,
+        onSurface: textPrimary,
+        onSurfaceVariant: textSecondary,
+        surfaceContainerLow: surfaceSubtle,
+        surfaceContainer: surface,
+        surfaceContainerHighest: surface,
+        outline: border,
+        outlineVariant: hairline,
         error: effectiveError,
         onError: _contrastColor(effectiveError),
       ),
-      scaffoldBackgroundColor: backgroundColor ?? streamColors.backgroundApp,
+      scaffoldBackgroundColor: bg,
+      appBarTheme: AppBarTheme(
+        backgroundColor: bg,
+        foregroundColor: textPrimary,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        centerTitle: true,
+        titleTextStyle: TextStyle(
+          color: textPrimary,
+          fontSize: 16,
+          fontWeight: FontWeight.w500,
+          letterSpacing: -0.1,
+        ),
+        shape: Border(bottom: BorderSide(color: hairline)),
+      ),
+      dividerTheme: DividerThemeData(color: border, thickness: 1, space: 1),
       extensions: [
         for (final ext in effectiveBase.extensions.values)
           if (!overrideTypes.contains(ext.type)) ext,
@@ -275,35 +357,69 @@ final class StreamAgentsThemeData {
 
   static StreamColorScheme _applyPalette(
     StreamColorScheme base, {
+    required Brightness brightness,
     Color? primary,
     Color? error,
     Color? background,
     Color? surface,
-  }) => base.copyWith(
-    accentPrimary: primary ?? base.accentPrimary,
-    accentError: error ?? base.accentError,
-    textLink: primary ?? base.textLink,
-    textOnAccent: primary != null ? _contrastColor(primary) : base.textOnAccent,
-    backgroundApp: background ?? base.backgroundApp,
-    backgroundSurface: surface ?? base.backgroundSurface,
-    borderActive: primary ?? base.borderActive,
-    borderError: error ?? base.borderError,
-  );
+  }) {
+    final isDark = brightness == Brightness.dark;
+    return base.copyWith(
+      accentPrimary: primary ?? base.accentPrimary,
+      accentError: error ?? base.accentError,
+      textLink: primary ?? (isDark ? const Color(0xFFA5C5FF) : streamBlue),
+      textOnAccent: primary != null ? _contrastColor(primary) : base.textOnAccent,
+      backgroundApp: background ?? base.backgroundApp,
+      backgroundSurface: surface ?? base.backgroundSurface,
+      backgroundSurfaceSubtle: isDark ? const Color(0xFF1C1C1C) : const Color(0xFFF6F8FA),
+      backgroundSurfaceCard: isDark ? const Color(0xFF1C1C1C) : const Color(0xFFF6F8FA),
+      borderDefault: isDark ? const Color(0xFF323232) : const Color(0xFFD5DBE1),
+      borderSubtle: isDark ? const Color(0xFF1C1C1C) : const Color(0xFFEBEEF1),
+      borderActive: primary ?? base.borderActive,
+      borderError: error ?? base.borderError,
+    );
+  }
 
   static AgentVoiceTheme _buildVoiceTheme({
+    required Brightness brightness,
     Color? primary,
     Color? secondary,
     Color? error,
     List<Color>? agentColors,
     List<Color>? userColors,
-  }) => AgentVoiceTheme(
-    agentColors: agentColors ?? (primary != null ? [primary, ?secondary] : null),
-    userColors: userColors,
-    activeControlBackgroundColor: primary,
-    activeControlForegroundColor: primary != null ? _contrastColor(primary) : null,
-    endCallBackgroundColor: error,
-    endCallForegroundColor: error != null ? _contrastColor(error) : null,
-  );
+  }) {
+    final isDark = brightness == Brightness.dark;
+    final defaultAccent = isDark ? streamBlueDark : streamBlue;
+    final effectivePrimary = primary ?? defaultAccent;
+    final effectiveError = error ?? (isDark ? streamRedDark : streamRed);
+    final resolvedAgentColors =
+        agentColors ??
+        (secondary != null
+            ? [effectivePrimary, secondary]
+            : (primary != null && primary != defaultAccent
+                  ? [
+                      primary,
+                      Color.lerp(primary, Colors.white, 0.35)!,
+                      Color.lerp(primary, Colors.white, 0.65)!,
+                    ]
+                  : (isDark
+                        ? AgentVoiceTheme.defaultDarkAgentColors
+                        : AgentVoiceTheme.defaultAgentColors)));
+
+    return AgentVoiceTheme(
+      agentColors: resolvedAgentColors,
+      userColors:
+          userColors ??
+          (isDark ? AgentVoiceTheme.defaultDarkUserColors : AgentVoiceTheme.defaultUserColors),
+      captionBackgroundColor: isDark ? const Color(0xE01C1C1C) : const Color(0xC71A1B25),
+      controlBackgroundColor: isDark ? const Color(0xFF323232) : const Color(0xFFEBEEF1),
+      controlForegroundColor: isDark ? const Color(0xFFF8F8F8) : const Color(0xFF1A1B25),
+      activeControlBackgroundColor: effectivePrimary,
+      activeControlForegroundColor: _contrastColor(effectivePrimary),
+      endCallBackgroundColor: effectiveError,
+      endCallForegroundColor: _contrastColor(effectiveError),
+    );
+  }
 
   static Color _contrastColor(Color background) =>
       ThemeData.estimateBrightnessForColor(background) == Brightness.dark

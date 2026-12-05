@@ -45,8 +45,35 @@ class AgentVoiceTheme extends ThemeExtension<AgentVoiceTheme> {
     this.controlSpacing,
   });
 
-  /// Default visualizer palette when the local user is speaking.
-  static const List<Color> defaultUserColors = [Color(0xFFFF2626)];
+  /// Default visualizer palette when the local user is speaking in light mode (deep Stream navy to
+  /// blue).
+  static const List<Color> defaultUserColors = [
+    Color(0xFF142F63),
+    Color(0xFF1B53BD),
+    Color(0xFF4586FF),
+  ];
+
+  /// Default visualizer palette when the local user is speaking in dark mode (refined Stream slate
+  /// ramp).
+  static const List<Color> defaultDarkUserColors = [
+    Color(0xFF30313D),
+    Color(0xFF687385),
+    Color(0xFFA3ACBA),
+  ];
+
+  /// Default multi-stop Stream Blue visualizer palette for the agent in light mode.
+  static const List<Color> defaultAgentColors = [
+    Color(0xFF005FFF),
+    Color(0xFF4586FF),
+    Color(0xFFA5C5FF),
+  ];
+
+  /// Default multi-stop Stream Blue visualizer palette for the agent in dark mode.
+  static const List<Color> defaultDarkAgentColors = [
+    Color(0xFF4586FF),
+    Color(0xFF78A8FF),
+    Color(0xFFC3D9FF),
+  ];
 
   /// One to five colors used by the voice visualizer while the agent is idle, listening, thinking,
   /// or speaking.
@@ -100,27 +127,43 @@ class AgentVoiceTheme extends ThemeExtension<AgentVoiceTheme> {
   /// [ThemeData.extensions].
   static AgentVoiceTheme of(BuildContext context) {
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     final streamTheme = StreamTheme.of(context);
     final colors = streamTheme.colorScheme;
     final textTheme = streamTheme.textTheme;
     final override = theme.extension<AgentVoiceTheme>();
+    final hasCustomStream = theme.extension<StreamTheme>() != null;
+
+    final defaultAgent = hasCustomStream
+        ? [
+            colors.accentPrimary,
+            Color.lerp(colors.accentPrimary, Colors.white, 0.35)!,
+            Color.lerp(colors.accentPrimary, Colors.white, 0.65)!,
+          ]
+        : (isDark ? defaultDarkAgentColors : defaultAgentColors);
 
     return AgentVoiceTheme(
-      agentColors: override?.agentColors ?? [colors.accentPrimary],
-      userColors: override?.userColors ?? defaultUserColors,
+      agentColors: override?.agentColors ?? defaultAgent,
+      userColors: override?.userColors ?? (isDark ? defaultDarkUserColors : defaultUserColors),
       captionBackgroundColor:
-          override?.captionBackgroundColor ?? Colors.black.withValues(alpha: 0.7),
+          override?.captionBackgroundColor ??
+          (isDark ? const Color(0xE01C1C1C) : const Color(0xC71A1B25)),
       captionTextStyle:
-          override?.captionTextStyle ?? textTheme.bodyEmphasis.copyWith(color: Colors.white),
+          override?.captionTextStyle ??
+          textTheme.bodyDefault.copyWith(color: Colors.white, fontWeight: FontWeight.w400),
       captionSpeakerStyle:
           override?.captionSpeakerStyle ??
-          textTheme.captionEmphasis.copyWith(color: Colors.white70),
-      controlBackgroundColor: override?.controlBackgroundColor ?? colors.backgroundSurfaceSubtle,
+          textTheme.captionEmphasis.copyWith(color: Colors.white70, fontWeight: FontWeight.w500),
+      controlBackgroundColor:
+          override?.controlBackgroundColor ??
+          (isDark ? const Color(0xFF323232) : const Color(0xFFEBEEF1)),
       controlForegroundColor: override?.controlForegroundColor ?? colors.textPrimary,
       activeControlBackgroundColor: override?.activeControlBackgroundColor ?? colors.accentPrimary,
       activeControlForegroundColor: override?.activeControlForegroundColor ?? colors.textOnAccent,
-      endCallBackgroundColor: override?.endCallBackgroundColor ?? colors.accentError,
-      endCallForegroundColor: override?.endCallForegroundColor ?? colors.textOnAccent,
+      endCallBackgroundColor:
+          override?.endCallBackgroundColor ??
+          (isDark ? const Color(0xFFFC526A) : const Color(0xFFD90D10)),
+      endCallForegroundColor: override?.endCallForegroundColor ?? Colors.white,
       contentPadding: override?.contentPadding ?? EdgeInsets.all(streamTheme.spacing.md),
       controlSpacing: override?.controlSpacing ?? 24,
     );

@@ -50,13 +50,21 @@ void main() {
       expect(merged.colorScheme.primary, const Color(0xFF6C5CE7));
       expect(merged.brightness, Brightness.dark);
 
-      // light and dark factories expose extensions cleanly.
+      // light and dark factories expose Stream Monochrome + Blue Spark defaults cleanly.
       final light = StreamAgentsThemeData.light();
       final dark = StreamAgentsThemeData.dark();
       expect(light.extensions.length, 3);
-      expect(light.resolvedStreamTheme.colorScheme.accentPrimary, const Color(0xFF0169CC));
-      expect(dark.resolvedStreamTheme.colorScheme.accentPrimary, const Color(0xFF339CFF));
-      expect(dark.resolvedStreamTheme.colorScheme.backgroundApp, const Color(0xFF212121));
+      expect(light.resolvedStreamTheme.colorScheme.accentPrimary, const Color(0xFF005FFF));
+      expect(
+        light.resolvedAiTheme.conversationTheme.userMessageBackgroundColor,
+        const Color(0xFFF6F8FA),
+      );
+      expect(dark.resolvedStreamTheme.colorScheme.accentPrimary, const Color(0xFF4586FF));
+      expect(dark.resolvedStreamTheme.colorScheme.backgroundApp, const Color(0xFF000000));
+      expect(
+        dark.resolvedAiTheme.conversationTheme.userMessageBackgroundColor,
+        const Color(0xFF1C1C1C),
+      );
 
       // StreamAgentsTheme widget merges onto ambient Theme and registers componentBuilders.
       late StreamTheme readStreamTheme;
@@ -89,7 +97,7 @@ void main() {
       );
 
       expect(readStreamTheme.colorScheme.accentPrimary, const Color(0xFF6C5CE7));
-      expect(readAiTheme, const AITheme());
+      expect(readAiTheme, brand.resolvedAiTheme);
       expect(readVoiceTheme.agentColors, const [Color(0xFF6C5CE7), Color(0xFF00CEC9)]);
       expect(readPrimary, const Color(0xFF6C5CE7));
       expect(mathBuilder, isNotNull);
