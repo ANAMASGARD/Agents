@@ -5,40 +5,34 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// Configurable loopback HTTP + WebSocket router for UI widget tests.
-final class UiTestRouter {
-  UiTestRouter._(this._server) {
+/// Configurable loopback HTTP + WebSocket router shared by state and UI voice tests.
+final class VoiceTestRouter {
+  VoiceTestRouter._(this._server) {
     _server.listen(_handle);
   }
 
-  static Future<UiTestRouter> start() async =>
-      UiTestRouter._(await HttpServer.bind(InternetAddress.loopbackIPv4, 0));
+  static Future<VoiceTestRouter> start() async =>
+      VoiceTestRouter._(await HttpServer.bind(InternetAddress.loopbackIPv4, 0));
 
   final HttpServer _server;
 
   final arrived = <String>[];
   final createdBodies = <Map<String, Object?>>[];
-  final asked = <Map<String, Object?>>[];
   final deletedIds = <String>[];
-  final stoppedIds = <String>[];
   final voiceStartedIds = <String>[];
   final voiceStoppedIds = <String>[];
-  final sockets = <UiTestSocket>[];
+  final sockets = <VoiceTestSocket>[];
   final commands = <Map<String, Object?>>[];
 
   int _nextSessionNumber = 1;
   bool failCreate = false;
-  bool failGet = false;
-  bool failResponses = false;
-  bool failStartVoice = false;
-  bool failSocket = false;
-  Completer<void>? createGate;
   Completer<void>? socketGate;
-  String? fixedSessionId;
+  Completer<void>? startVoiceGate;
+  Completer<void>? stopVoiceGate;
 
   Uri get url => Uri.parse('http://127.0.0.1:${_server.port}');
 
-  UiTestSocket get latestSocket => sockets.last;
+  VoiceTestSocket get latestSocket => sockets.last;
 
   Future<void> close() async {
     for (final socket in sockets) {
@@ -56,11 +50,6 @@ final class UiTestRouter {
       if (socketGate case final gate?) {
         await gate.future;
       }
-      if (failSocket) {
-        request.response.statusCode = 503;
-        await request.response.close();
-        return;
-      }
       final testSocket = await _upgradeSocket(request, onCommand: commands.add);
       sockets.add(testSocket);
       return;
@@ -70,15 +59,12 @@ final class UiTestRouter {
     final body = rawBody.isEmpty ? null : jsonDecode(rawBody) as Map<String, Object?>;
 
     if (method == 'POST' && path == '/v1/agents/sessions') {
-      if (createGate case final gate?) {
-        await gate.future;
-      }
       if (failCreate) {
         await _writeError(request, 503, 'create unavailable');
         return;
       }
       if (body != null) createdBodies.add(body);
-      final id = fixedSessionId ?? 's${_nextSessionNumber++}';
+      final id = 's${_nextSessionNumber++}';
       final isVoice = body?['start_voice'] == true;
       await _writeJson(
         request,
@@ -98,15 +84,6 @@ final class UiTestRouter {
         segments[2] == 'sessions') {
       final id = segments[3];
 
-      if (segments.length == 4 && method == 'GET') {
-        if (failGet) {
-          await _writeError(request, 503, 'get unavailable');
-          return;
-        }
-        await _writeJson(request, _sessionJson(id: id));
-        return;
-      }
-
       if (segments.length == 4 && method == 'DELETE') {
         deletedIds.add(id);
         request.response.statusCode = 204;
@@ -114,17 +91,9 @@ final class UiTestRouter {
         return;
       }
 
-      if (segments.length == 5 && segments[4] == 'stop' && method == 'POST') {
-        stoppedIds.add(id);
-        request.response.statusCode = 204;
-        await request.response.close();
-        return;
-      }
-
       if (segments.length == 5 && segments[4] == 'voice' && method == 'POST') {
-        if (failStartVoice) {
-          await _writeError(request, 503, 'voice unavailable');
-          return;
+        if (startVoiceGate case final gate?) {
+          await gate.future;
         }
         voiceStartedIds.add(id);
         await _writeJson(request, _sessionJson(id: id, callId: 'call-$id', modality: 'voice'));
@@ -132,24 +101,11 @@ final class UiTestRouter {
       }
 
       if (segments.length == 5 && segments[4] == 'voice' && method == 'DELETE') {
+        if (stopVoiceGate case final gate?) {
+          await gate.future;
+        }
         voiceStoppedIds.add(id);
         await _writeJson(request, _sessionJson(id: id));
-        return;
-      }
-
-      if (segments.length == 5 && segments[4] == 'responses' && method == 'POST') {
-        if (failResponses) {
-          await _writeError(request, 503, 'responses unavailable');
-          return;
-        }
-        if (body != null) asked.add(body);
-        await _writeJson(request, {
-          'id': 'r-${asked.length}',
-          'session_id': id,
-          'said': body?['text'] ?? '',
-          'status': 'running',
-          'created_at': '2026-09-24T15:54:56Z',
-        });
         return;
       }
     }
@@ -198,7 +154,7 @@ final class UiTestRouter {
   }
 }
 
-Future<UiTestSocket> _upgradeSocket(
+Future<VoiceTestSocket> _upgradeSocket(
   HttpRequest request, {
   required void Function(Map<String, Object?>) onCommand,
 }) async {
@@ -212,16 +168,16 @@ Future<UiTestSocket> _upgradeSocket(
     ..headers.set('upgrade', 'websocket')
     ..headers.set('sec-websocket-accept', accept);
   final connection = await request.response.detachSocket();
-  return UiTestSocket(
+  return VoiceTestSocket(
     WebSocket.fromUpgradedSocket(connection, serverSide: true),
     connection,
     onCommand: onCommand,
   );
 }
 
-/// Server-side WebSocket wrapper for driving agent events in widget tests.
-final class UiTestSocket {
-  UiTestSocket(
+/// Server-side WebSocket wrapper for driving agent events in tests.
+final class VoiceTestSocket {
+  VoiceTestSocket(
     this._socket,
     this._connection, {
     required void Function(Map<String, Object?>) onCommand,
@@ -229,7 +185,6 @@ final class UiTestSocket {
     _socket.listen((frame) {
       final decoded = jsonDecode('$frame') as Map<String, Object?>;
       onCommand(decoded);
-      _commands.add(decoded);
       if (decoded['type'] == 'close') {
         unawaited(_socket.close(1000, 'the session ended'));
       }
@@ -238,9 +193,6 @@ final class UiTestSocket {
 
   final WebSocket _socket;
   final Socket _connection;
-  final _commands = <Map<String, Object?>>[];
-
-  List<Map<String, Object?>> get receivedCommands => _commands;
 
   void send(Map<String, Object?> event) => _socket.add(jsonEncode(event));
 
@@ -249,7 +201,7 @@ final class UiTestSocket {
   Future<void> close() => _socket.close(1000, 'closed');
 }
 
-/// Polls until [predicate] returns true or times out. Must run inside `tester.runAsync`.
+/// Polls until [predicate] returns true or times out.
 Future<void> waitUntil(
   bool Function() predicate, {
   Duration timeout = const Duration(seconds: 5),
