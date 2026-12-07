@@ -17,11 +17,14 @@ import 'errors.dart';
 ///
 /// It is opened once. The session opens another, after the last frame it read, when one drops.
 final class SessionSocket {
-  /// Creates a session socket targeting [uri].
-  SessionSocket(this.uri);
+  /// Creates a session socket targeting [uri] with optional WebSocket [protocols].
+  SessionSocket(this.uri, {this.protocols = const []});
 
   /// The WebSocket URI to connect to.
   final Uri uri;
+
+  /// WebSocket subprotocols offered during the upgrade handshake.
+  final List<String> protocols;
   WebSocket? _socket;
   bool _closing = false;
   StreamController<AgentEvent>? _events;
@@ -48,7 +51,7 @@ final class SessionSocket {
     if (_socket != null) {
       throw StateError('the socket is already open');
     }
-    final connecting = WebSocket.connect(uri);
+    final connecting = WebSocket.connect(uri, protocols: protocols);
     final WebSocket socket;
     try {
       socket = await connecting.timeout(_opening);
@@ -59,7 +62,7 @@ final class SessionSocket {
         'the session socket did not open within ${_opening.inSeconds} seconds',
       );
     } on WebSocketException catch (error) {
-      // Its message is the whole URL, token and all.
+      // Its message is the whole URL, the key included.
       throw TransportException(RefusedUpgrade(withoutCredentials('$error')));
     } on Exception catch (error) {
       // Off the web, a router that cannot be reached at all fails with the platform's own

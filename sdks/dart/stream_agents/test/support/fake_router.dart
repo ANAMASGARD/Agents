@@ -151,6 +151,12 @@ Future<FakeTestSocket> _upgradeSocket(
     ..headers.set('connection', 'Upgrade')
     ..headers.set('upgrade', 'websocket')
     ..headers.set('sec-websocket-accept', accept);
+  final protocols = (request.headers['sec-websocket-protocol'] ?? const <String>[])
+      .expand((h) => h.split(','))
+      .map((s) => s.trim());
+  if (protocols.contains('stream-agents.v1')) {
+    request.response.headers.set('sec-websocket-protocol', 'stream-agents.v1');
+  }
   final connection = await request.response.detachSocket();
   return FakeTestSocket(
     WebSocket.fromUpgradedSocket(connection, serverSide: true),

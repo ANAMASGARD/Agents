@@ -55,7 +55,7 @@ void main() {
       test(
         'opens socket with device query params for customerId, apiKey, and voice watch: false',
         () async {
-          // Customer-id mode passes customer_id and user_id with decisions off.
+          // Customer-id mode passes unsigned token in subprotocol with decisions off.
           await _withRouter((router, agents) async {
             agents.setUser(const StreamUser(id: 'ada'), token: () async => 'token');
             final chat = await agents.chat();
@@ -67,15 +67,13 @@ void main() {
               'decisions': 'false',
               'resumable': 'true',
               'healthcheck': 'true',
-              'customer_id': 'acme',
-              'user_id': 'ada',
-              'stream-auth-type': 'jwt',
               'X-Stream-Client': streamClient,
             });
+            expect(upgrade.wsToken, Backend.unsignedToken(appId: 'acme', userId: 'ada'));
             await chat.close();
           });
 
-          // API-key mode sends api_key, token, and authorization as Stream's proxy requires.
+          // API-key mode sends api_key in the query and the token in Sec-WebSocket-Protocol.
           await _withRouter((router, _) async {
             final keyed = StreamAgents(url: router.url, apiKey: 'key')
               ..setUser(const StreamUser(id: 'ada'), token: () async => 'tok');
@@ -86,11 +84,9 @@ void main() {
                 'resumable': 'true',
                 'healthcheck': 'true',
                 'api_key': 'key',
-                'token': 'tok',
-                'authorization': 'tok',
-                'stream-auth-type': 'jwt',
                 'X-Stream-Client': streamClient,
               });
+              expect(router.upgrades.single.wsToken, 'tok');
               await chat.close();
             } finally {
               keyed.close();
@@ -2676,14 +2672,11 @@ void main() {
             try {
               final chat = await keyed.chat();
               final first = await router.socket();
-              router.refuseSocketsWith = (upgrade) => upgrade.query['token'] == 'tok-1';
+              router.refuseSocketsWith = (upgrade) => upgrade.wsToken == 'tok-1';
               first.drop();
 
               await router.socket(1);
-              expect(
-                [for (final u in router.upgrades) u.query['token']],
-                ['tok-1', 'tok-1', 'tok-2'],
-              );
+              expect([for (final u in router.upgrades) u.wsToken], ['tok-1', 'tok-1', 'tok-2']);
               expect(router.arrived.where((r) => r.path == '/v1/agents/sessions/s1'), isEmpty);
               await chat.close();
             } finally {
@@ -3303,10 +3296,10 @@ void main() {
               ..setUser(const StreamUser(id: 'ada'), token: () async => 'token-${++minted}');
             try {
               final held = unstarted(keyed);
-              router.refuseSocketsWith = (upgrade) => upgrade.query['token'] == 'token-1';
+              router.refuseSocketsWith = (upgrade) => upgrade.wsToken == 'token-1';
               await held.start();
               expect(held.isConnected.value, isTrue);
-              expect(router.upgrades.last.query['token'], 'token-2');
+              expect(router.upgrades.last.wsToken, 'token-2');
               await held.close();
             } finally {
               keyed.close();
@@ -3321,7 +3314,7 @@ void main() {
               final held = unstarted(keyed);
               router.refuseSockets = true;
               await expectLater(held.start(), throwsA(isA<TransportException>()));
-              expect(router.upgrades.map((u) => u.query['token']), ['token-1', 'token-2']);
+              expect(router.upgrades.map((u) => u.wsToken), ['token-1', 'token-2']);
             } finally {
               keyed.close();
             }
@@ -3377,7 +3370,7 @@ void main() {
                 );
               try {
                 final held = unstarted(keyed);
-                router.refuseSocketsWith = (upgrade) => upgrade.query['token'] == 'token-1';
+                router.refuseSocketsWith = (upgrade) => upgrade.wsToken == 'token-1';
                 final started = held.start();
                 await asked.future;
 

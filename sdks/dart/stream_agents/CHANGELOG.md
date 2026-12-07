@@ -1,5 +1,12 @@
 ## Upcoming
 
+🔄 Changed
+
+- Requests and sockets follow the router's new auth contract. A request sends its token as
+  `Authorization: Bearer`, and a socket sends it as the `stream-auth.<token>` subprotocol beside
+  `stream-agents.v1`, so `Backend.socketUri` no longer puts any credential in the URL. With a
+  `customerId`, the SDK sends an unsigned token naming the app and the user, which a router reads
+  only in `noauth` mode with `DEVELOPMENT=true`; a `proxy`-mode router now refuses it.
 💥 Breaking
 
 - **WebRTC / Voice split into `stream_agents_voice`**: `stream_agents` no longer depends on

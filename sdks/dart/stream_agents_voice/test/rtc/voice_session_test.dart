@@ -15,7 +15,11 @@ class _Router {
     _server.listen((request) async {
       arrived.add('${request.method} ${request.uri.path}');
       if (WebSocketTransformer.isUpgradeRequest(request)) {
-        final socket = await WebSocketTransformer.upgrade(request);
+        final socket = await WebSocketTransformer.upgrade(
+          request,
+          protocolSelector: (protocols) =>
+              protocols.contains('stream-agents.v1') ? 'stream-agents.v1' : null,
+        );
         sockets.add(socket);
         socket.listen((frame) {
           final command = jsonDecode('$frame') as Map<String, Object?>;

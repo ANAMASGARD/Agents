@@ -106,7 +106,8 @@ void main() {
 - **Client-only security posture:** only OpenAPI operations marked `x-client-accessible` are
   generated and exposed. Server-only operations (writing agent configs, minting user tokens,
   claiming guests, changing session models) stay on your backend. Every HTTP request sends
-  `Stream-Auth-Type: jwt` (and WebSockets send `stream-auth-type=jwt`).
+  `Authorization: Bearer <token>` (with `?api_key=`), and every WebSocket sends `stream-auth.<token>`
+  beside `stream-agents.v1` in `Sec-WebSocket-Protocol`.
 
 ## Reference Apps
 

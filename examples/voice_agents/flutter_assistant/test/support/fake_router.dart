@@ -103,7 +103,11 @@ final class FakeRouter {
         refused++;
         return;
       }
-      final socket = await WebSocketTransformer.upgrade(request);
+      final socket = await WebSocketTransformer.upgrade(
+        request,
+        protocolSelector: (protocols) =>
+            protocols.contains('stream-agents.v1') ? 'stream-agents.v1' : null,
+      );
       // Read, which also lets the socket notice the app closing its end.
       socket.listen((message) {
         said.add('$message');
