@@ -2,6 +2,7 @@
 
 ## Breaking Changes
 
+- Swift SDK: voice is its own product, `StreamAgentsVoice`, the only one that depends on Stream Video. An app on a call adds it beside `StreamAgents` and imports it where it uses `VoiceSession`, `agents.voice(...)` or `agents.use(_:)` with a `StreamVideo`; an app that only writes no longer links Stream Video.
 - Router: every Router API request carries one JWT, in `Authorization: Bearer <jwt>` on HTTP and as `stream-auth.<jwt>` in `Sec-WebSocket-Protocol` on a socket, with the key id in `?api_key=` (#2950).
 - Router: the headers `Stream-Auth-Type`, `X-Stream-User-Id`, `X-Customer-Id`, `X-Stream-Server-Token`, `X-Stream-Server-Token-Key` and `X-Stream-User-Email` are no longer read. A backend names the user it acts for in the `user_id` claim, and sends a user's email as `email` in the body of `POST /v1/agents/connections/{id}/authorizations` (#2950).
 - Router: `noauth` needs `DEVELOPMENT=true` and an unsigned JWT with `kind` and `app_id`. An `anonymous` token has no `user_id` (#2950).
