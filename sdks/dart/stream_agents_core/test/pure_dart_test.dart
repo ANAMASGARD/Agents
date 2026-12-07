@@ -1,6 +1,6 @@
 // stream_agents_core is strictly pure Dart and portable across VM, CLI, server, and web targets:
 // lib/ may only import portable dart:* libraries plus http, meta, and web_socket (never dart:io,
-// never Flutter, and never stream_agents).
+// never Flutter, and never stream_agents_ui or stream_agents_voice).
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -19,7 +19,12 @@ const _portable = [
 ];
 
 /// What tests keep out so the entire test suite runs with plain `dart test` (no Flutter).
-const _notInPureTests = ['package:flutter/', 'package:flutter_test/', 'package:stream_agents/'];
+const _notInPureTests = [
+  'package:flutter/',
+  'package:flutter_test/',
+  'package:stream_agents_ui/',
+  'package:stream_agents_voice/',
+];
 
 final _directive = RegExp(r'^\s*(?:import|export|part)\b[^;]*;', multiLine: true);
 final _quoted = RegExp(r'''['"]([^'"]+)['"]''');
@@ -45,7 +50,7 @@ void main() {
     expect(wrong, isEmpty);
   });
 
-  test('tests run without Flutter or stream_agents', () {
+  test('tests run without Flutter or stream_agents_ui / stream_agents_voice', () {
     final wrong = [
       for (final MapEntry(key: path, value: uris) in _directives('test/').entries)
         for (final uri in uris)
