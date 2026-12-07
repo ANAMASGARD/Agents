@@ -1,6 +1,6 @@
 {
-  "spec_sha256": "32f09d3bebcaaeb3af710044b2ebbebfe9eba3e465f981d2b330ecebc509731d",
-  "client_sha256": "01eac2564aa4d54d20263c98da93bde03b119557609f2c0a23c5df84c0d0cedb",
+  "spec_sha256": "61e46ff05b86e69b15b4b825a09992cf375002afe1e84d7ad27913ba66a5ce52",
+  "client_sha256": "7e2a7a5ef450b382d61f7caba1421cdc6f45a44a1280c217f364e83d087b6fc8",
   "options": [
     "access_modifier=internal",
     "immutable_models=true",
