@@ -4417,6 +4417,9 @@ type AgentConnectorBinding struct {
 	// Sandbox Whether code in the session's sandbox may call the connector's API with the binding's connection. The sandbox gets the env var the connector's sandbox block names, holding a placeholder that the sandbox's egress swaps for the credential only in a request to one of its hosts. Refused for a connector without a sandbox block, for a config that sets no sandbox, and for two sandbox bindings whose connectors name the same env var. Omitted is false.
 	Sandbox *bool `json:"sandbox,omitempty"`
 
+	// Templates The approved WhatsApp message templates the agent may send through this binding. The agent sends utility templates only: it cannot send a listed template of another category, such as marketing. Use it only on a binding of the whatsapp connector that names one connection, and only when that connection has a waba_id: the config is refused otherwise. Omitted, the agent sends no template.
+	Templates *[]WhatsAppTemplate `json:"templates,omitempty"`
+
 	// TimeoutMs How long one tool call may take, in milliseconds. Omitted, the session's default applies.
 	TimeoutMs *int64 `json:"timeout_ms,omitempty"`
 
@@ -4498,11 +4501,14 @@ type AgentMode string
 
 // AgentResponse defines model for AgentResponse.
 type AgentResponse struct {
-	Branch     *ResponseBranch `json:"branch,omitempty"`
-	CreatedAt  time.Time       `json:"created_at"`
-	Error      *string         `json:"error,omitempty"`
-	FinishedAt *time.Time      `json:"finished_at,omitempty"`
-	Id         string          `json:"id"`
+	Branch    *ResponseBranch `json:"branch,omitempty"`
+	CreatedAt time.Time       `json:"created_at"`
+	Error     *string         `json:"error,omitempty"`
+
+	// ErrorCode The code of the error. A caller can use it to select an action. It is a code of the error envelope, for example model_failed or insufficient_credits. The field is absent when error is absent. An older turn can have error and no error_code.
+	ErrorCode  *string    `json:"error_code,omitempty"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	Id         string     `json:"id"`
 
 	// ParentResponseId The response this one was answered after, absent for a session's first.
 	ParentResponseId *string    `json:"parent_response_id,omitempty"`
@@ -5832,7 +5838,7 @@ type ConnectionRequest struct {
 	// ConnectorId A built-in, such as slack, or one of the app's own.
 	ConnectorId string `json:"connector_id"`
 
-	// Inputs Values for the connector's inputs, such as a region. One without a default is required, and each must match the connector's enum or pattern.
+	// Inputs Values for the connector's inputs, such as a region. An input without a default is required, unless the connector marks it optional. Each value must match the input's enum or pattern.
 	Inputs *map[string]string `json:"inputs,omitempty"`
 
 	// Label A name to tell connections apart by.
@@ -6176,12 +6182,15 @@ type ConnectorEventForward string
 
 // ConnectorInput defines model for ConnectorInput.
 type ConnectorInput struct {
-	// Default Used when the connection gives no value. An input without one is required.
+	// Default Used when the connection gives no value. An input without a default is required, unless optional is true.
 	Default *string `json:"default,omitempty"`
 
 	// Enum The values it may take. Absent when a pattern decides.
 	Enum *[]string `json:"enum,omitempty"`
 	Name string    `json:"name"`
+
+	// Optional If true, a connection can be created without this input. Such a connection has no value for it.
+	Optional *bool `json:"optional,omitempty"`
 
 	// Pattern A regular expression the whole value must match.
 	Pattern *string `json:"pattern,omitempty"`
@@ -6614,7 +6623,7 @@ type CreateSessionRequest struct {
 	// MaxToolRounds The reply to a tool result, counted since the user last spoke, that is offered no more tools and made to answer from what it has. Zero is the default of 8; a negative number never withdraws them, for a written conversation that chains many lookups. Server-side only: a device sending it is refused with a 403.
 	MaxToolRounds *int `json:"max_tool_rounds,omitempty"`
 
-	// Memory Who the session's memories are about. Without a user id nothing is recalled or stored, which is the case for a call with nobody identified on it.
+	// Memory The memory of a session: whether it is on, and whose memories the session keeps. If you do not send it, the session has no memory.
 	Memory *SessionMemory `json:"memory,omitempty"`
 
 	// MinConfidence How sure the transcriber must be before the agent answers rather than checks what was meant.
@@ -6673,10 +6682,10 @@ type CreateSessionRequest struct {
 	// Ui Whether the model is told its config's ui_instructions in this session. Left out or true, it is told them after the instructions; false leaves them out, for a client that shows no UI. It is no filter: instructions that teach UI themselves still do, and a UI block the model writes is still split off the reply. Reopening or forking the session keeps it. A device may send it, since it only chooses whether to use what the agent's owner wrote.
 	Ui *bool `json:"ui,omitempty"`
 
-	// UserId The name the agent joins the call as. It is not the owner of the session. The owner is the caller, from its auth. A backend opens a session for one of its end users with the query parameter user_id. Left out, it is the user the agent config names, or vision-agent. Server-side only: a device may send only vision-agent or its own user id, and is refused with a 403 for any other.
+	// UserId The user ID the agent joins the call as. It does not own the session: the caller does, from its auth. A backend opens a session for one of its end users with the query parameter user_id. Server-side only: a device that sends it gets a 403. If you leave it out, the agent config's user ID is used, or vision-agent when the config has none.
 	UserId *string `json:"user_id,omitempty"`
 
-	// UserName The name the agent joins the call and writes Chat messages under. Left out, it is the name the agent config gives, or Vision Agent. Server-side only: a device may send only Vision Agent, and is refused with a 403 for any other.
+	// UserName The name the agent joins the call with and writes Chat messages under. Server-side only: a device that sends it gets a 403. If you leave it out, the agent config's user name is used, or Vision Agent when the config has none.
 	UserName *string       `json:"user_name,omitempty"`
 	Video    *SessionVideo `json:"video,omitempty"`
 
@@ -7499,7 +7508,10 @@ type IndexedKnowledgeDocument struct {
 	CreatedAt   time.Time `json:"created_at"`
 
 	// Error Why the uploaded file could not be read, why the passages of posted text could not all be written, that the document's removal did not finish, or that a read of a removed document of its source may have written over its passages, written for whoever sent it. Set while a read that failed is tried again or the file's passages are written again because another write or a removal met them, and once it has failed for good.
-	Error     *string `json:"error,omitempty"`
+	Error *string `json:"error,omitempty"`
+
+	// ErrorCode The code of the error. A caller can use it to select an action. It is a code of the error envelope, for example document_unreadable, document_too_large, insufficient_credits or unavailable. unavailable means that the router could not read the document. The router reads it again. The field is absent when error is absent. An older document can have error and no error_code.
+	ErrorCode *string `json:"error_code,omitempty"`
 	Id        string  `json:"id"`
 	Namespace string  `json:"namespace"`
 
@@ -7617,7 +7629,10 @@ type KnowledgeUrl struct {
 
 	// Error Why the last read failed. Empty otherwise.
 	Error *string `json:"error,omitempty"`
-	Id    string  `json:"id"`
+
+	// ErrorCode The code of the error. A caller can use it to select an action. It is a code of the error envelope, for example document_unreadable, insufficient_credits, invalid_request or unavailable. invalid_request means that the router cannot reach the URL of the page. unavailable means that the router could not read the page. The router tries again. After the last try, the router reads the page again at the next refresh. When refresh_hours is 0, it does not read the page again. The field is absent when error is absent. An older page can have error and no error_code.
+	ErrorCode *string `json:"error_code,omitempty"`
+	Id        string  `json:"id"`
 
 	// LastIndexedAt When it was last read successfully. Absent means never, which is what separates a page that has never worked from one that worked and has since broken.
 	LastIndexedAt *time.Time `json:"last_indexed_at,omitempty"`
@@ -9261,7 +9276,7 @@ type ResponseSiblingPage struct {
 
 // ResumeHistory How a conversation is handed back to the model when a session carries it on.
 type ResumeHistory struct {
-	// IncludeTools Hand each reply back with the tool calls it made and what they returned, as they were recorded, so a resumed agent knows what it already looked up and does not run its tools again. Over max_characters the oldest results are replaced with [result trimmed] before any turn is left out, and the conversation's first message is kept. A reply whose calls were not recorded, have been removed with their session or redacted under a retention setting is handed back as text. Results are replayed as recorded: credentials redacted and any result over 8 KB cut to its first 2048 characters. False turns off what a broader level turned on. Off by default.
+	// IncludeTools Hand each reply back with the tool calls it made and what they returned, as they were recorded, so a resumed agent knows what it already looked up and does not run its tools again. Over max_characters the oldest results are replaced with [result trimmed] before any turn is left out, and the conversation's first message is kept. A reply whose calls were not recorded, have been removed with their session or redacted under a retention setting is handed back as text. Results are replayed as recorded: credentials redacted and any result over 8 KB cut to its first 2048 characters. False turns off what a broader level turned on. If no level sets it, it is true for a session that offers tools on a thread channel, such as an SMS, WhatsApp, iMessage or Slack thread, and false for any other session.
 	IncludeTools *bool `json:"include_tools,omitempty"`
 
 	// MaxCharacters How many characters are handed back, tool calls and results included: about four to a token. The whole of it is sent, and billed, with the first reply after the conversation is resumed, and is cached from then on by models that cache, so keep it well inside the model's context window. Omitted is 60000.
@@ -9950,15 +9965,18 @@ type SessionFilter struct {
 	UserId *Equals `json:"user_id,omitempty"`
 }
 
-// SessionMemory Who the session's memories are about. Without a user id nothing is recalled or stored, which is the case for a call with nobody identified on it.
+// SessionMemory The memory of a session: whether it is on, and whose memories the session keeps. If you do not send it, the session has no memory.
 type SessionMemory struct {
 	// AppId Tells apart two deployments that share one memory account. A device may set it or leave it out. It only narrows what is recalled: it does not keep the user's other memories out of reach.
 	AppId *string `json:"app_id,omitempty"`
 
+	// Enabled If true, the session recalls and stores memories for one user: the user in a device's token, or the user_id a backend sends. If false, the session has no memory.
+	Enabled bool `json:"enabled"`
+
 	// Filter Your own labels, which narrow recall further. A filter never widens recall, because it is applied together with the user id. A device may set it or leave it out, so it does not keep a user's memories apart. To keep memories apart by group, such as workspaces, name a different user id for each group from your backend.
 	Filter *map[string]string `json:"filter,omitempty"`
 
-	// UserId Who the memories belong to. Empty means the customer. An end user's device may only name its own user id, and an anonymous caller none; a backend may name any of its users.
+	// UserId The ID of the user whose memories the session recalls and stores. A backend must send it when enabled is true. Server-side only: a device that sends it gets a 403.
 	UserId *string `json:"user_id,omitempty"`
 }
 
@@ -10182,10 +10200,13 @@ type SimulationCase struct {
 	CallId *string `json:"call_id,omitempty"`
 
 	// Ended Why the conversation stopped.
-	Ended      *SimulationCaseEnded `json:"ended,omitempty"`
-	Error      *string              `json:"error,omitempty"`
-	FinishedAt *time.Time           `json:"finished_at,omitempty"`
-	Id         string               `json:"id"`
+	Ended *SimulationCaseEnded `json:"ended,omitempty"`
+	Error *string              `json:"error,omitempty"`
+
+	// ErrorCode The code of the error. A caller can use it to select an action. It is a code of the error envelope, for example model_failed, not_configured or insufficient_credits. The field is absent when error is absent. An older conversation can have error and no error_code.
+	ErrorCode  *string    `json:"error_code,omitempty"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	Id         string     `json:"id"`
 
 	// Passed The judge's ruling. Absent when it never got as far as ruling, which is not the same as having ruled against.
 	Passed *bool `json:"passed,omitempty"`
@@ -10280,7 +10301,7 @@ type SimulationRequest struct {
 	// JudgeTarget The model that rules on the conversations, named the way any other routing target is. Empty takes llm-judge, the deployment's quality-tier default, since nobody is waiting for it.
 	JudgeTarget *string `json:"judge_target,omitempty"`
 
-	// MaxTurns How many times the caller may speak, up to two hundred. It is what stops a caller that never decides it is finished. Twelve when left out.
+	// MaxTurns How many times the caller may speak. It is what stops a caller that never decides it is finished. Twelve when left out.
 	MaxTurns *int `json:"max_turns,omitempty"`
 
 	// Mode Text hands the agent the words, which tests everything between hearing and answering. Audio generates speech and runs the whole pipeline, so what is judged is what a caller would actually have heard. Text when left out.
@@ -10291,7 +10312,7 @@ type SimulationRequest struct {
 	Scenario string             `json:"scenario"`
 	Tags     *map[string]string `json:"tags,omitempty"`
 
-	// Variations How many ways of asking the same thing one run tries, up to ten. The scenario as written is always the first of them, and one is what left out means.
+	// Variations How many ways of asking the same thing one run tries. The scenario as written is always the first of them, and one is what left out means.
 	Variations *int `json:"variations,omitempty"`
 }
 
@@ -10308,17 +10329,20 @@ type SimulationRun struct {
 	ConfigId *string `json:"config_id,omitempty"`
 
 	// Conversations The conversations this run had. Present when one run is asked for, and left out of a list so that reading the log does not mean reading every transcript.
-	Conversations *[]SimulationCase  `json:"conversations,omitempty"`
-	Error         *string            `json:"error,omitempty"`
-	Failed        int                `json:"failed"`
-	FinishedAt    *time.Time         `json:"finished_at,omitempty"`
-	Id            string             `json:"id"`
-	JudgeTarget   *string            `json:"judge_target,omitempty"`
-	Mode          *SimulationRunMode `json:"mode,omitempty"`
-	Passed        int                `json:"passed"`
-	Scenario      *string            `json:"scenario,omitempty"`
-	SimulationId  string             `json:"simulation_id"`
-	StartedAt     time.Time          `json:"started_at"`
+	Conversations *[]SimulationCase `json:"conversations,omitempty"`
+	Error         *string           `json:"error,omitempty"`
+
+	// ErrorCode The code of the error. A caller can use it to select an action. It is a code of the error envelope, for example internal_error or unavailable. unavailable means that the router stopped while it ran the simulation. Start the run again. The field is absent when error is absent. An older run can have error and no error_code.
+	ErrorCode    *string            `json:"error_code,omitempty"`
+	Failed       int                `json:"failed"`
+	FinishedAt   *time.Time         `json:"finished_at,omitempty"`
+	Id           string             `json:"id"`
+	JudgeTarget  *string            `json:"judge_target,omitempty"`
+	Mode         *SimulationRunMode `json:"mode,omitempty"`
+	Passed       int                `json:"passed"`
+	Scenario     *string            `json:"scenario,omitempty"`
+	SimulationId string             `json:"simulation_id"`
+	StartedAt    time.Time          `json:"started_at"`
 
 	// State A run passed only if every one of its conversations did. A conversation that never got as far as a ruling leaves the run errored rather than failed.
 	State SimulationRunState `json:"state"`
@@ -10416,6 +10440,9 @@ type Speech struct {
 	CompletedAt *time.Time `json:"completed_at,omitempty"`
 	CreatedAt   time.Time  `json:"created_at"`
 	Error       *string    `json:"error,omitempty"`
+
+	// ErrorCode The code of the error. A caller can use it to select an action. It is a code of the error envelope, for example invalid_request, model_failed or insufficient_credits. invalid_request means that the request has an error. The caller can correct the request. The field is absent when error is absent. An older job can have error and no error_code.
+	ErrorCode *string `json:"error_code,omitempty"`
 
 	// Format What the audio is encoded as, which is what was asked for.
 	//
@@ -11310,7 +11337,10 @@ type Transcription struct {
 
 	// Error Why the job failed, if it did.
 	Error *string `json:"error,omitempty"`
-	Id    string  `json:"id"`
+
+	// ErrorCode The code of the error. A caller can use it to select an action. It is a code of the error envelope, for example invalid_request, model_failed or insufficient_credits. invalid_request means that the request has an error. The caller can correct the request. The field is absent when error is absent. An older job can have error and no error_code.
+	ErrorCode *string `json:"error_code,omitempty"`
+	Id        string  `json:"id"`
 
 	// Language What was spoken, whether it was asked for or detected.
 	Language *string `json:"language,omitempty"`
@@ -11933,6 +11963,9 @@ type VoiceBinding struct {
 	// Error Why the provider would not take the recordings, when it would not.
 	Error *string `json:"error,omitempty"`
 
+	// ErrorCode The code of the error. A caller can use it to select an action. It is a code of the error envelope, for example model_failed or insufficient_credits. The field is absent when error is absent. An older binding can have error and no error_code.
+	ErrorCode *string `json:"error_code,omitempty"`
+
 	// ExternalId What this provider calls the voice.
 	ExternalId *string           `json:"external_id,omitempty"`
 	Provider   string            `json:"provider"`
@@ -12038,6 +12071,15 @@ type WhatsAppProfile struct {
 
 	// VerificationMethod sms or voice.
 	VerificationMethod *string `json:"verification_method,omitempty"`
+}
+
+// WhatsAppTemplate An approved WhatsApp message template, by its name and language.
+type WhatsAppTemplate struct {
+	// Language The language code of the template's approved translation, such as en_US.
+	Language string `json:"language"`
+
+	// Name The name of the template in WhatsApp Manager, such as appointment_reminder.
+	Name string `json:"name"`
 }
 
 // WindowSpend defines model for WindowSpend.

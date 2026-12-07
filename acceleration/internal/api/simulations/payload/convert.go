@@ -13,7 +13,7 @@ func (request SimulationRequest) Stored(customerID string) store.Simulation {
 		CustomerID:   customerID,
 		Name:         strings.TrimSpace(request.Name),
 		Mode:         store.SimulationText,
-		ConfigID:     request.ConfigId,
+		ConfigID:     strings.TrimSpace(request.ConfigId),
 		Scenario:     strings.TrimSpace(request.Scenario),
 		Assertion:    strings.TrimSpace(request.Assertion),
 		Variations:   value(request.Variations),
@@ -73,6 +73,7 @@ func RunOf(run store.SimulationRun, cases []store.SimulationCase) SimulationRun 
 		Assertion:    optional(run.Assertion),
 		JudgeTarget:  optional(run.JudgeTarget),
 		Error:        optional(run.Error),
+		ErrorCode:    optional(run.ErrorCode),
 		StartedAt:    run.StartedAt,
 		FinishedAt:   run.FinishedAt,
 	}
@@ -102,6 +103,7 @@ func casesOf(cases []store.SimulationCase) []SimulationCase {
 			Verdict:    optional(kase.Verdict),
 			Score:      kase.Score,
 			Error:      optional(kase.Error),
+			ErrorCode:  optional(kase.ErrorCode),
 			StartedAt:  kase.StartedAt,
 			FinishedAt: kase.FinishedAt,
 		}

@@ -651,12 +651,14 @@ void main() {
         expect(session.session.createdAt, DateTime.utc(2026, 9, 24, 15, 54, 56, 38, 55));
         await session.close();
 
-        // Empty returnUrl sends nothing; memory with no user sends empty memory object.
+        // Empty returnUrl sends nothing; memory sends enabled: true without a user_id.
         await (await agents.sessions.create(const SessionOptions(returnUrl: ''))).close();
         expect(router.last('POST /v1/agents/sessions').json, <String, Object?>{});
 
         await (await agents.sessions.create(const SessionOptions(memory: SessionMemory()))).close();
-        expect(router.last('POST /v1/agents/sessions').json, {'memory': <String, Object?>{}});
+        expect(router.last('POST /v1/agents/sessions').json, {
+          'memory': {'enabled': true},
+        });
 
         // Signed-in user memory, timezone, empty timezone omitted, and incognito.
         agents.setUser(const StreamUser(id: 'ada'), token: () async => 'token');
@@ -669,8 +671,8 @@ void main() {
         expect(router.last('POST /v1/agents/sessions').json, {
           'memory': {
             'app_id': 'web',
+            'enabled': true,
             'filter': {'topic': 'billing'},
-            'user_id': 'ada',
           },
           'timezone': 'Europe/Amsterdam',
         });
@@ -683,7 +685,7 @@ void main() {
         expect(router.last('POST /v1/agents/sessions').json, {
           'agent': 'docs',
           'incognito': true,
-          'memory': {'user_id': 'ada'},
+          'memory': {'enabled': true},
         });
 
         await (await agents.sessions.create(const SessionOptions(timezone: ''))).close();
