@@ -1,7 +1,7 @@
 name: stream_agents_voice
 description: >-
   Real-time voice and camera vision for Stream Agents over Stream Video, layered on top of
-  stream_agents.
+  stream_agents_ui.
 version: 0.8.0
 repository: https://github.com/GetStream/Agents/tree/main/sdks/dart/stream_agents_voice
 topics: [ai, agents, voice, webrtc, stream]
@@ -14,7 +14,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  stream_agents: ^0.8.0
+  stream_agents_ui: ^0.8.0
   stream_agents_core: ^0.8.0
   # Encodes camera frames captured for agent vision into JPEGs in pure Dart.
   image: ^4.12.0

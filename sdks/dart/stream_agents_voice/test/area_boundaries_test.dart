@@ -52,7 +52,7 @@ void main() {
     ];
 
     expect(_directives('lib/')['lib/stream_agents_voice.dart'], [
-      'package:stream_agents/stream_agents.dart',
+      'package:stream_agents_ui/stream_agents_ui.dart',
       'src/rtc/rtc.dart',
       'src/state/state.dart',
       'src/ui/ui.dart',
@@ -119,12 +119,12 @@ void main() {
     expect(violations, isEmpty);
   });
 
-  test('never imports private src/ internals of stream_agents or stream_agents_core', () {
+  test('never imports private src/ internals of stream_agents_ui or stream_agents_core', () {
     final violations = <String>[];
     for (final directory in ['lib/', 'test/', 'example/']) {
       for (final MapEntry(key: path, value: uris) in _directives(directory).entries) {
         for (final uri in uris) {
-          if (uri.startsWith('package:stream_agents/src/') ||
+          if (uri.startsWith('package:stream_agents_ui/src/') ||
               uri.startsWith('package:stream_agents_core/src/')) {
             violations.add('[$path] forbidden cross-package src import: $uri');
           }
