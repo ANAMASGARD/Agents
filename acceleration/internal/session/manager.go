@@ -425,17 +425,8 @@ func (m *Manager) channelTeam(ctx context.Context, spec Spec) (string, error) {
 	return spec.ConfigTeam, nil
 }
 
-// resolveThreadChannel resolves a session whose keyed agent id names one of the customer's
-// thread channels (internal/channelbridge).
-//
-// For a server-side text session that keeps its conversation and matches the thread
-// channel's exact id, it binds spec onto that thread channel (setting ConversationID and
-// Thread, and clearing AgentID so Spec.Normalize accepts the resumed conversation) and
-// returns ctx authorized to open it (persistent.RouterOpensThread).
-//
-// For a non-server-side caller naming a thread channel (compared trimmed and case-folded, or
-// when channel_threads cannot be read: fail closed), it leaves spec untouched and returns
-// the barred channel cid so Manager.Create writes no transcript there.
+// resolveThreadChannel keeps every session but the customer's backend out of a thread channel
+// (internal/channelbridge), and binds the backend's own text session there. An unset kind counts as a device.
 func (m *Manager) resolveThreadChannel(ctx context.Context, spec *Spec) (_ context.Context, barredChannel string) {
 	keyed := spec.KeyedAgentID()
 	folded := strings.ToLower(strings.TrimSpace(keyed))
