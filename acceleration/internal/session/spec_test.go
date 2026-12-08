@@ -554,7 +554,7 @@ func (s *SpecSuite) TestAReopenKeepsTheRowsTagsAndFillsTheLimitWithTheConfigsInK
 func (s *SpecSuite) TestDropTakesOutEveryFeaturePermissionCanTakeOut() {
 	spec := Spec{Scheduling: store.AgentScheduling{Enabled: true}}
 	nothing := permission.For("", routing.Caller{})
-	checker := permission.NewChecker(config.PermissionsEnforce, slog.New(slog.DiscardHandler))
+	checker := permission.NewChecker(config.Permissions{Mode: config.PermissionsEnforce}, slog.New(slog.DiscardHandler))
 	dropped := checker.Session(s.T().Context(), nothing, spec.features(), nil, "", "").Drop()
 	s.Require().NotEmpty(dropped)
 
