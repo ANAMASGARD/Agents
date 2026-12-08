@@ -255,7 +255,8 @@ type Options struct {
 	// noauth, matching Auth being absent.
 	AuthMode auth.Mode
 	// PermissionsMode is how much of an end user's permissions a device is held to
-	// (ROUTER_PERMISSIONS_MODE). Empty is enforce.
+	// (ROUTER_PERMISSIONS_MODE). cmd/router passes the configured mode (shadow by default);
+	// empty, as in tests that build a Server by hand, enforces.
 	PermissionsMode config.PermissionsMode
 	// DataRetention is how long a customer moving away has to finish, which is how long
 	// their changes are recorded for.

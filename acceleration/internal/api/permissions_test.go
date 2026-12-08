@@ -221,6 +221,27 @@ func (s *PermissionsSuite) TestAGuestStartingVoiceOnABackendOpenedSessionIsRefus
 	s.Contains(message, `"session.voice"`)
 }
 
+// Who opened a session decides how a carry-on of it is checked, not who carried it on last: a
+// guest's second carry-on of its backend's session, ended in this process each time, is still
+// checked only for what it adds, and keeps the memory, search and scheduling the backend chose.
+func (s *PermissionsSuite) TestAGuestsSecondCarryOnOfABackendOpenedSessionKeepsItsFeatures() {
+	configID, guest := s.schedulingConfig(), s.data.createGuest()
+	opened := s.serverClient.actingFor(guest).createSession(CreateSessionRequest{
+		ConfigId: &configID, Memory: &SessionMemory{Enabled: true, UserId: &guest.userID},
+	})
+
+	for carryOn := range 2 {
+		s.endHere(opened.Id)
+		status, payload := guest.call(http.MethodPost, "/v1/agents/sessions/"+opened.Id+"/resume", ResumeSessionRequest{})
+		s.Require().Equal(http.StatusOK, status, "carry-on %d: %s", carryOn+1, payload)
+	}
+
+	carried := s.heldSession(opened.Id)
+	s.Equal(guest.userID, carried.Spec().Memory.UserID)
+	s.Contains(carried.Tools(), "search")
+	s.True(carried.Spec().Scheduling.Enabled)
+}
+
 // The control: a guest carrying on a session it opened itself is still checked.
 func (s *PermissionsSuite) TestAGuestCarryingOnItsOwnSessionIsChecked() {
 	configID := s.schedulingConfig()

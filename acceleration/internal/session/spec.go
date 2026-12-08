@@ -146,9 +146,12 @@ type Spec struct {
 	// user's device is checked against its permissions (Manager.Create): the others take their
 	// features from the app's agent config, and no device waits on their answer.
 	OpenedByRequest bool
+	// DeviceOpened is whether an end user's device first opened the session (DeviceKind of the
+	// caller it was opened as). Create sets it for a session that carries nothing on; a carry-on
+	// keeps it, or reads it off the row's caller_kind, so it never names who carried it on last.
+	DeviceOpened bool
 	// Inherited are the permissions the session it carries on already used (Uses), which the
-	// check does not ask for again: set for a carry-on of a session the app's backend opened,
-	// whose own features the backend chose (api carryOn). Create clears it once checked.
+	// check does not ask for again (CarriedOn). Create clears it once checked.
 	Inherited []permission.Name
 	// Attribution is who every row the session writes is billed to and asked for by: the key
 	// it was opened with, its user and its usage categories, kept for its whole life, and its
@@ -1024,6 +1027,18 @@ func (s Spec) requiredPermissions() []permission.Name {
 		}
 	}
 	return need
+}
+
+// CarriedOn readies an ended session's spec to be carried on by caller, of kind. A session a
+// device opened is checked in full; one the app's backend opened only for what the carry-on adds,
+// since the backend chose its own features. A scheduled task's run carries on as its server-side
+// caller, which is not checked at all.
+func (s *Spec) CarriedOn(caller routing.Caller, kind auth.Kind) {
+	if !s.DeviceOpened {
+		// Remove this line to check every carry-on in full.
+		s.Inherited = s.Uses()
+	}
+	s.Caller, s.CallerKind, s.OpenedByRequest = caller, kind, true
 }
 
 // Uses are the permissions the features the session has need: requiredPermissions and the

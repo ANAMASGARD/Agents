@@ -627,9 +627,6 @@ type resumed struct {
 	toolTimeoutMs *int
 	// tools replaces the caller's declared tools when not nil, an empty list with none.
 	tools *[]harness.Tool
-	// byRouter is a conversation the router carries on itself, for a scheduled task's run: no
-	// device asked, so it is not checked against its caller's permissions (Spec.OpenedByRequest).
-	byRouter bool
 }
 
 // over writes r onto the spec of a conversation being carried on.
@@ -663,6 +660,7 @@ func (s *Server) carryOn(ctx context.Context, id string, refuse func(error) erro
 		}
 	}
 	var spec session.Spec
+	var otherKind bool
 	switch {
 	case failure == nil && (found.State() != session.Ended || !found.Spec().PersistConversation):
 		if found.State() != session.Ended {
@@ -690,13 +688,7 @@ func (s *Server) carryOn(ctx context.Context, id string, refuse func(error) erro
 				spec.Recall = recall
 			}
 		}
-		// Its spec has the tools and timeout of whoever carried it on last. Another kind of
-		// caller takes the ones its row keeps for that kind.
-		if spec.CallerKind != KindFrom(ctx) {
-			if failure = s.toolsFromRow(ctx, &spec); failure != nil {
-				return nil, nil, failure
-			}
-		}
+		otherKind = spec.CallerKind != KindFrom(ctx)
 	case errors.Is(failure, errUnknownSession):
 		if failure = s.refuseHomedElsewhere(ctx, id); failure != nil {
 			return nil, nil, failure
@@ -708,16 +700,15 @@ func (s *Server) carryOn(ctx context.Context, id string, refuse func(error) erro
 		return nil, nil, failure
 	}
 	spec.Greeting = ""
-	// The app's backend chose the features of a session it opened (by the kind it was opened
-	// with, before the carrier's is written over it), so a carry-on of one is checked only for
-	// what it adds. Delete the if below to check all of every carry-on.
-	spec.Inherited = nil
-	if !spec.OpenedByRequest || spec.Caller.ServerSide || !(spec.CallerKind.IsEndUser() || spec.CallerKind == auth.KindAnonymous) {
-		spec.Inherited = spec.Uses()
+	spec.CarriedOn(CallerFrom(ctx), KindFrom(ctx))
+	// Its spec has the tools and timeout of whoever carried it on last. Another kind of caller
+	// takes the ones its row keeps for that kind, after what the session used was taken
+	// (CarriedOn), so those are the session's own.
+	if otherKind {
+		if failure := s.toolsFromRow(ctx, &spec); failure != nil {
+			return nil, nil, failure
+		}
 	}
-	spec.OpenedByRequest = !over.byRouter
-	spec.Caller = CallerFrom(ctx)
-	spec.CallerKind = KindFrom(ctx)
 	over.over(&spec)
 
 	reopened, err := s.sessions.Create(ctx, spec)
@@ -863,9 +854,8 @@ func (s *Server) reopenedFromRow(ctx context.Context, id string) (session.Spec, 
 	spec.ID = row.ID
 	spec.Reopened = row.CreatedAt
 	spec.CustomerID = row.CustomerID
-	// Who opened it, for carryOn to tell a device's session from its backend's: the row keeps the
-	// kind it was opened with, not whether a request or the router opened it.
-	spec.CallerKind, spec.OpenedByRequest = auth.Kind(row.CallerKind), true
+	// The row keeps the kind it was opened with, which a reopen does not change.
+	spec.DeviceOpened = session.DeviceKind(auth.Kind(row.CallerKind), routing.Caller{})
 	spec.Text = true
 	spec.PersistConversation = true
 	spec.ConversationID = row.ConversationID

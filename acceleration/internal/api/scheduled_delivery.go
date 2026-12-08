@@ -1040,7 +1040,7 @@ func (s *Server) deliverChainReopened(ctx context.Context, delivery scheduledDel
 		goroutine.Go(ctx, func() { holdUntilAnswered(created, events, detach) })
 		return s.deliverChain(ctx, delivery, created)
 	}
-	found, hold, err := s.carryOn(ctx, delivery.SessionID, unpaid, resumed{byRouter: true})
+	found, hold, err := s.carryOn(ctx, delivery.SessionID, unpaid, resumed{})
 	if err != nil {
 		return "", "", err
 	}

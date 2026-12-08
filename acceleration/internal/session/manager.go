@@ -194,7 +194,8 @@ type ManagerOptions struct {
 	DetachedGrace time.Duration
 	Logger        *slog.Logger
 	// PermissionsMode is ROUTER_PERMISSIONS_MODE for the features of a session a device opened
-	// (Spec.OpenedByRequest). Empty is enforce.
+	// (Spec.OpenedByRequest). cmd/router passes the configured mode (shadow by default); empty, as
+	// in tests that build a Manager by hand, enforces.
 	PermissionsMode config.PermissionsMode
 }
 
@@ -492,6 +493,9 @@ func (m *Manager) Create(ctx context.Context, spec Spec) (_ *Session, failure er
 	spec.Attribution.SessionID = spec.ID
 	// Checked here, on the merged spec, so a feature the agent config or a parent session turns on
 	// counts as much as one the device asked for.
+	if spec.Reopened.IsZero() {
+		spec.DeviceOpened = endUserKind(spec)
+	}
 	if err := m.checkPermissions(ctx, &spec); err != nil {
 		return nil, err
 	}
@@ -3121,10 +3125,15 @@ func (m *Manager) checkPermissions(ctx context.Context, spec *Spec) error {
 // endUserKind reports whether spec was opened by an end user's device rather than the customer's
 // backend. A spec the router opens itself names no kind.
 func endUserKind(spec Spec) bool {
-	if spec.Caller.ServerSide {
+	return DeviceKind(spec.CallerKind, spec.Caller)
+}
+
+// DeviceKind reports whether a caller of kind is an end user's device rather than the customer's
+// backend.
+func DeviceKind(kind auth.Kind, caller routing.Caller) bool {
+	if caller.ServerSide {
 		return false
 	}
-	kind := spec.CallerKind
 	return kind == auth.KindAuthenticated || kind == auth.KindGuest || kind == auth.KindAnonymous
 }
 

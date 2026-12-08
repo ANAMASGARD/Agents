@@ -174,6 +174,7 @@ func (s *ScheduledTasksSuite) TestAMintedGuestsTaskStillRunsInSessionsThatOfferT
 	live, running := s.router.sessions.Get(stored.SessionID, owner)
 	s.Require().True(running, "the second run carried the conversation on")
 	s.True(live.Spec().Caller.Guest)
+	s.True(live.Spec().Scheduling.Enabled, "the run's carry-on is the router's own, which is not checked")
 	s.NotContains(s.model().toolsOffered(), "schedule_task", "in the session a later run carried on")
 }
 
