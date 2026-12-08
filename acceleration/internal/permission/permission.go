@@ -1,0 +1,149 @@
+// Package permission decides what an end user's device may do with sessions, turns and agents.
+package permission
+
+import (
+	"strconv"
+	"strings"
+
+	"github.com/GetStream/Vision-Agents/acceleration/internal/auth"
+	"github.com/GetStream/Vision-Agents/acceleration/internal/routing"
+)
+
+// Name is one permission, written as resource.verb, for example session.voice.
+type Name string
+
+const (
+	SessionCreate     Name = "session.create"
+	SessionRead       Name = "session.read"
+	SessionList       Name = "session.list"
+	SessionUpdate     Name = "session.update"
+	SessionStop       Name = "session.stop"
+	SessionDelete     Name = "session.delete"
+	SessionVoice      Name = "session.voice"
+	SessionVideo      Name = "session.video"
+	SessionMemory     Name = "session.memory"
+	SessionIncognito  Name = "session.incognito"
+	SessionNavigate   Name = "session.navigate"
+	SessionConnectors Name = "session.connectors"
+	SessionTools      Name = "session.tools"
+	ToolApprove       Name = "tool.approve"
+	TurnCreate        Name = "turn.create"
+	TurnRewrite       Name = "turn.rewrite"
+	TurnInternals     Name = "turn.read_internals"
+	TaskRead          Name = "task.read"
+	TaskManage        Name = "task.manage"
+	SearchRun         Name = "search.run"
+)
+
+// All is every permission, in the order they are declared.
+var All = []Name{
+	SessionCreate, SessionRead, SessionList, SessionUpdate, SessionStop, SessionDelete,
+	SessionVoice, SessionVideo, SessionMemory, SessionIncognito, SessionNavigate,
+	SessionConnectors, SessionTools, ToolApprove, TurnCreate, TurnRewrite, TurnInternals,
+	TaskRead, TaskManage, SearchRun,
+}
+
+type permissions map[Name]bool
+
+func of(names ...Name) permissions {
+	set := make(permissions, len(names))
+	for _, name := range names {
+		set[name] = true
+	}
+	return set
+}
+
+var guest = of(SessionCreate, SessionRead, SessionList, SessionStop, TurnCreate)
+
+// kinds is the only place that gives permissions. A kind that is not here gets nothing.
+var kinds = map[auth.Kind]permissions{
+	auth.KindServer:        of(All...),
+	auth.KindAuthenticated: of(All...),
+	auth.KindGuest:         guest,
+	// The app chose to let anonymous devices in, so they get the guest line.
+	auth.KindAnonymous: guest,
+}
+
+// Set holds what one caller can do. The empty Set can do nothing.
+type Set struct {
+	permissions permissions
+}
+
+// For is the Set of a caller. A guest the router minted has a token of kind authenticated, so
+// caller.Guest is what puts it on the guest line.
+func For(kind auth.Kind, caller routing.Caller) Set {
+	switch {
+	case caller.ServerSide:
+		return Set{permissions: kinds[auth.KindServer]}
+	case caller.Guest && kind == auth.KindAuthenticated:
+		return Set{permissions: kinds[auth.KindGuest]}
+	}
+	return Set{permissions: kinds[kind]}
+}
+
+// Can reports whether the caller has the permission.
+func (s Set) Can(name Name) bool {
+	return s.permissions[name]
+}
+
+// Missing returns the permissions of need that the caller does not have, or nil.
+func (s Set) Missing(need []Name) []Name {
+	var missing []Name
+	for _, name := range need {
+		if !s.Can(name) {
+			missing = append(missing, name)
+		}
+	}
+	return missing
+}
+
+// DeniedError is a refusal for permissions the caller does not have.
+type DeniedError struct {
+	Missing []Name
+}
+
+func (e *DeniedError) Error() string {
+	quoted := make([]string, len(e.Missing))
+	for i, name := range e.Missing {
+		quoted[i] = strconv.Quote(string(name))
+	}
+	return "the caller does not have the permissions " + strings.Join(quoted, ", ")
+}
+
+// Operations lists the permissions a device needs for each client-accessible operation. The
+// device must have all of them. An operation that is not here is refused to every device.
+// createGuestUser and getPrices are open to every device, so they need none.
+var Operations = map[string][]Name{
+	"createSession":                  {SessionCreate},
+	"openSocketSession":              {SessionCreate, SessionVoice},
+	"forkSession":                    {SessionCreate, SessionRead},
+	"resumeSession":                  {SessionCreate, SessionRead},
+	"getSession":                     {SessionRead},
+	"watchSession":                   {SessionRead},
+	"querySessions":                  {SessionList},
+	"updateSession":                  {SessionUpdate},
+	"stopSession":                    {SessionStop},
+	"deleteSession":                  {SessionDelete},
+	"startSessionVoice":              {SessionUpdate, SessionVoice},
+	"stopSessionVoice":               {SessionUpdate},
+	"addSessionTools":                {SessionTools},
+	"removeSessionTool":              {SessionTools},
+	"answerConversationToolApproval": {ToolApprove},
+	"createResponse":                 {TurnCreate},
+	"activateResponse":               {TurnRewrite},
+	"rewindSession":                  {TurnRewrite},
+	"listResponses":                  {SessionRead},
+	"getResponseBranch":              {SessionRead},
+	"listResponseSiblings":           {SessionRead},
+	"listResponseItems":              {SessionRead},
+	"listScheduledTasks":             {TaskRead},
+	"getScheduledTask":               {TaskRead},
+	"listScheduledTaskRuns":          {TaskRead},
+	"updateScheduledTask":            {TaskManage},
+	"deleteScheduledTask":            {TaskManage},
+	"pauseScheduledTask":             {TaskManage},
+	"resumeScheduledTask":            {TaskManage},
+	"createGuestUser":                {},
+	"getPrices":                      {},
+	"search":                         {SearchRun},
+}
