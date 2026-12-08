@@ -145,9 +145,10 @@ type Spec struct {
 	// sessions of an end-user device are checked. The router's own sessions take their features
 	// from the agent config.
 	OpenedByRequest bool
-	// DeviceOpened is true when the session was first opened by an end-user kind. A carry-on keeps
-	// the value.
-	DeviceOpened bool
+	// BackendOpened is true when the session was first opened by a kind that is not an end user's.
+	// A carry-on keeps the value. It is false unless set, so a path that does not set it checks
+	// the carry-on in full.
+	BackendOpened bool
 	// Inherited holds the permissions that the carried-on session already used. Create clears it
 	// after the check.
 	Inherited []permission.Name
@@ -1042,7 +1043,7 @@ func (s *Spec) drop(names []permission.Name) {
 // carry-on adds. A scheduled task run carries on as a server-side caller, which is not checked.
 func (s *Spec) CarriedOn(caller routing.Caller, kind auth.Kind) {
 	// Delete this if to check every carry-on in full.
-	if !s.DeviceOpened {
+	if s.BackendOpened {
 		s.Inherited = s.features().Uses()
 		if s.CallerKind == kind {
 			s.inheritedTools = s.Tools

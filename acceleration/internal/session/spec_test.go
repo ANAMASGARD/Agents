@@ -562,3 +562,17 @@ func (s *SpecSuite) TestDropTakesOutEveryFeaturePermissionCanTakeOut() {
 
 	s.Empty(checker.Session(s.T().Context(), nothing, spec.features(), nil, "", "").Drop())
 }
+
+// A carry-on is checked in full unless the spec says the backend opened the session: a path that
+// forgot to say who opened it would otherwise let a guest inherit what it may not have.
+func (s *SpecSuite) TestACarryOnIsCheckedInFullUnlessTheBackendOpenedTheSession() {
+	guest := routing.Caller{Guest: true}
+
+	unsaid := Spec{Text: true, Incognito: true}
+	unsaid.CarriedOn(guest, auth.KindGuest)
+	backends := Spec{Text: true, Incognito: true, BackendOpened: true}
+	backends.CarriedOn(guest, auth.KindGuest)
+
+	s.Empty(unsaid.Inherited)
+	s.Contains(backends.Inherited, permission.SessionIncognito)
+}

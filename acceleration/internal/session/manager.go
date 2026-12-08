@@ -488,7 +488,7 @@ func (m *Manager) Create(ctx context.Context, spec Spec) (_ *Session, failure er
 	// We check the merged spec, so a feature that the agent config or a parent session turns on
 	// counts like one that the device asked for.
 	if spec.Reopened.IsZero() {
-		spec.DeviceOpened = DeviceKind(spec.CallerKind)
+		spec.BackendOpened = !DeviceKind(spec.CallerKind)
 	}
 	if err := m.checkPermissions(ctx, &spec); err != nil {
 		return nil, err
@@ -3091,7 +3091,7 @@ func endUserKind(spec Spec) bool {
 	return !spec.Caller.ServerSide && DeviceKind(spec.CallerKind)
 }
 
-// DeviceKind reports whether kind belongs to an end user. Spec.DeviceOpened uses it, since the row
+// DeviceKind reports whether kind belongs to an end user. Spec.BackendOpened uses it, since the row
 // keeps only the kind, so a carry-on and a restart give the same answer.
 func DeviceKind(kind auth.Kind) bool {
 	return kind == auth.KindAuthenticated || kind == auth.KindGuest || kind == auth.KindAnonymous
