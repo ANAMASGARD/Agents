@@ -60,9 +60,9 @@ with only an `apiKey` where `STREAM_API_SECRET` is set, as in server-side render
 app's secret until `setUser` names a user: pass `apiSecret: ""` to a client meant to act for a
 user rather than for the app.
 
-The hosted router is reached through Stream's authenticating proxy, which wants the
-credential spelled its own way; that is on by default for it. A self-hosted deployment
-behind the same proxy passes `authenticate: true`, or sets `STREAM_ACCELERATION_AUTHENTICATE`:
+The hosted router is reached with the app's key and a signed token; that is on by default for
+it. A self-hosted deployment in `api_key` mode, or behind Stream's proxy, passes
+`authenticate: true`, or sets `STREAM_ACCELERATION_AUTHENTICATE`:
 
 ```ts
 const api = new Client({ url: "https://agents.example.com", authenticate: true });
@@ -1364,10 +1364,11 @@ for await (const message of socket.messages()) {
 }
 ```
 
-A page's credentials go in the query string, because a browser WebSocket carries no headers of
-its own. A backend holding the secret sends its credential as headers instead, so its token, which
-speaks for the whole app, is never written into an access log with the URL; `Socket.open` adds
-them.
+A socket carries its token in `Sec-WebSocket-Protocol`, as `stream-auth.<jwt>` beside
+`stream-agents.v1`, because a browser WebSocket carries no other header. Only the public key is in
+the query, as `api_key`, so no token is written into an access log with the URL. A backend
+holding the secret also sends it as an `Authorization` upgrade header where its WebSocket takes
+headers, as Node's own does. `Socket.open` adds them.
 
 ## Logging
 

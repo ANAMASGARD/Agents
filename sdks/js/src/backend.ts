@@ -48,13 +48,6 @@ const DEFAULT_TIMEOUT_MS = 60_000;
 const MAX_TIMER_MS = 2_147_483_647;
 
 /**
- * Where a router with no proxy in front of it reads the team and usage categories, the team
- * as team:<name>, joined with commas. Behind the proxy they are claims on the token instead,
- * and the proxy deletes this header.
- */
-export const USAGE_CATEGORIES_HEADER = "X-Stream-Usage-Categories";
-
-/**
  * The rule the router and the proxy hold usage categories to. A team is a category of its
  * own, team:<name>, which is why its name is shorter and has no ':'.
  */
@@ -273,8 +266,8 @@ export interface BackendOptions {
    */
   userId?: string;
   /**
-   * Whether the router is reached through Stream's authenticating proxy, which is what
-   * every hosted deployment sits behind.
+   * Whether the router is reached with the app's key and a signed token, as the hosted
+   * router and a self-hosted one in `api_key` mode are, rather than by customer id.
    *
    * Off, a router reached by customer id is told the app in an unsigned token. On, every
    * request carries `?api_key=` and a token signed with the secret, or the user's own token.
@@ -432,8 +425,8 @@ export class Backend {
     }
     this.fetchImpl = chosen;
 
-    // Falling back to the customer header would send a request the proxy refuses, and
-    // report it as whatever the proxy says rather than as what it is. This one is checked
+    // Falling back to the unsigned token of a router in noauth mode would send a request the
+    // router refuses, and report it as whatever the router says rather than as what it is. This one is checked
     // here rather than at first use because it is a contradiction in what was passed, not a
     // credential that has yet to arrive.
     if (this.authenticate && !this.apiKey) {
@@ -922,16 +915,6 @@ export class Backend {
   }
 
   /**
-   * A token that speaks for the app itself, which is Stream's `server: true`.
-   *
-   * It names no user by definition: one that named a user would be a token minted for that
-   * user to hold. Which of its users a backend is acting for goes in a header instead.
-   */
-  private serverToken(): Promise<string> {
-    return this.mint({ server: true, ...this.categoryClaims() });
-  }
-
-  /**
    * A token signed with this backend's secret, the same one for the same claims until it is
    * within a minute of expiring.
    */
@@ -955,22 +938,6 @@ export class Backend {
       }
     });
     return token;
-  }
-
-  /**
-   * The token the proxy is given, which names a user where there is one.
-   *
-   * A token handed in is used as it is. Otherwise it is minted here, and `userId` is what
-   * decides whose it is: the proxy has no header to read a backend's choice of user from,
-   * so with a user named the token has to be that user's.
-   */
-  private proxyToken(): Promise<string> {
-    if (this.token) {
-      return this.userToken();
-    }
-    return this.userId
-      ? this.mint({ user_id: this.userId, ...this.categoryClaims() })
-      : this.serverToken();
   }
 
   /**
