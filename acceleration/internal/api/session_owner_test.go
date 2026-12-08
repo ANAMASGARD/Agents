@@ -1297,7 +1297,12 @@ func (s *SessionOwnershipSuite) TestAnotherAnonymousDeviceNeitherWatchesNorEndsT
 
 	_, status := stranger.watch("/v1/agents/sessions/" + opened.Id + "/events")
 	s.Equal(http.StatusNotFound, status, "the stranger's socket")
-	s.Equal(http.StatusNotFound, stranger.do(http.MethodDelete, "/v1/agents/sessions/"+opened.Id, nil, nil), "the stranger's delete")
+	// An anonymous device has no session.delete, so its delete is refused before the session is looked up;
+	// it has session.stop, and its stop is answered as for a session it does not have.
+	status, failure := stranger.failure(http.MethodDelete, "/v1/agents/sessions/"+opened.Id, nil)
+	s.Equal(http.StatusForbidden, status, "the stranger's delete")
+	s.Contains(failure, `"session.delete"`, "the stranger's delete")
+	s.Equal(http.StatusNotFound, stranger.do(http.MethodPost, "/v1/agents/sessions/"+opened.Id+"/stop", nil, nil), "the stranger's stop")
 	s.assertReaches(someone, opened.Id)
 }
 

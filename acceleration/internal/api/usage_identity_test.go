@@ -66,8 +66,12 @@ func (s *UsageIdentitySuite) TestABackendActingForAUserRecordsTheUser() {
 	s.Equal(routing.CallerServer, row.Attributes[routing.CallerAttribute])
 }
 
+// An anonymous caller has no search.run, so the work it is recorded for is a reply in its own session.
 func (s *UsageIdentitySuite) TestAnAnonymousCallerRecordsNoUser() {
-	row := s.searched(s.anonymousClient)
+	opened := s.anonymousClient.createSession(textSession(nil))
+	s.respond(s.anonymousClient, opened.Id, "hello")
+
+	row := newest(s.sessionRows(opened.Id, 1))
 
 	s.Empty(row.UserID, "a name nobody checked is not recorded")
 	s.Equal(routing.CallerAnonymous, row.Attributes[routing.CallerAttribute])

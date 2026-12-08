@@ -96,7 +96,8 @@ func TestCreateSessionRefusesItsRequestOverHTTP(t *testing.T) {
 		request := httptest.NewRequest(http.MethodPost, "/v1/agents/sessions", strings.NewReader(body))
 		request.Header.Set("Content-Type", "application/json")
 		recorded := httptest.NewRecorder()
-		router.ServeHTTP(recorded, request.WithContext(reqctx.WithCustomer(request.Context(), "acme")))
+		router.ServeHTTP(recorded, request.WithContext(reqctx.WithCustomer(
+			reqctx.WithKind(request.Context(), auth.KindAuthenticated), "acme")))
 
 		require.Equal(t, refusal.status, recorded.Code, body)
 		require.Contains(t, recorded.Body.String(), `"code":"`+refusal.code+`"`, body)
@@ -191,7 +192,7 @@ func TestADeviceNamingACallIsRefusedTheFieldItMayNotSend(t *testing.T) {
 		`{"call":{"type":"default","id":"c1"}}`,
 		`{"call":{"type":"default","id":"c1"},"start_voice":true,"phone":{"number":"+15550100"}}`,
 	} {
-		status, answered := sessionCreatedAs(t, t.Context(), body)
+		status, answered := sessionCreatedAs(t, deviceAsking(auth.KindAuthenticated, "alice"), body)
 
 		require.Equal(t, http.StatusForbidden, status, body)
 		require.Equal(t, codeServerSideOnly, answered.Error.Code, body)
@@ -244,7 +245,7 @@ func TestADeviceSendingAnInvalidServerSideFieldIsRefusedServerSideOnly(t *testin
 		"malformed team":  `{"team":"fin:ance"}`,
 		"reserved call":   `{"call":{"type":"default","id":"!anon"},"start_voice":true}`,
 	} {
-		status, answered := sessionCreatedAs(t, t.Context(), body)
+		status, answered := sessionCreatedAs(t, deviceAsking(auth.KindAuthenticated, "alice"), body)
 
 		require.Equal(t, http.StatusForbidden, status, name)
 		require.Equal(t, codeServerSideOnly, answered.Error.Code, name)
@@ -303,7 +304,7 @@ func TestCreateSessionValidatesFloorControlAndEndOfTurnBeforeHandle(t *testing.T
 		require.Contains(t, answered.Error.Message, wants, body)
 	}
 
-	status, answered := sessionCreatedAs(t, t.Context(), `{"floor_control":{"max_wait_ms":1100}}`)
+	status, answered := sessionCreatedAs(t, deviceAsking(auth.KindAuthenticated, "alice"), `{"floor_control":{"max_wait_ms":1100}}`)
 	require.Equal(t, http.StatusForbidden, status)
 	require.Equal(t, codeServerSideOnly, answered.Error.Code)
 

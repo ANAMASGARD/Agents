@@ -259,18 +259,28 @@ func (s *AgentTeamsSuite) TestAGuestIsCheckedByTheTeamsOfTheirStreamUser() {
 	guest := s.data.createGuest()
 	s.teamsChat.PutUser(map[string]any{"id": guest.userID, "teams": []any{"red"}})
 
-	s.Equal(http.StatusCreated, guest.do(http.MethodPost, "/v1/agents/sessions", s.naming(s.configOf("red")), nil))
-	s.Equal(http.StatusNotFound, guest.do(http.MethodPost, "/v1/agents/sessions", s.naming(s.configOf("")), nil))
+	s.Equal(http.StatusCreated, guest.do(http.MethodPost, "/v1/agents/sessions", s.recorded(s.configOf("red")), nil))
+	s.Equal(http.StatusNotFound, guest.do(http.MethodPost, "/v1/agents/sessions", s.recorded(s.configOf("")), nil))
 }
 
 // An anonymous caller goes by any user id it likes, so it cannot take that user's teams.
 func (s *AgentTeamsSuite) TestACallerWithNoTokenIsInNoTeamWhoeverItClaimsToBe() {
 	anya := s.inTeams("red")
 	claiming := s.data.claiming(anya.userID)
+	// An anonymous caller has no session.incognito, so its session opens a channel, and the router
+	// asks Stream once which of the channel's users it lacks, with the same user query a teams
+	// read makes. It remembers the answer, so a first session of a config whose agent is always
+	// the same user warms that up.
+	var noTeam AgentConfig
+	s.Require().Equal(http.StatusCreated, s.serverClient.do(http.MethodPost, "/v1/agents/configs", map[string]any{
+		"name": "agent-" + s.utils.uuid(), "llm": "en-low-latency",
+		"identity": AgentIdentity{AgentId: "agent-" + s.utils.uuid(), UserId: "bot-" + s.utils.uuid()},
+	}, &noTeam))
+	s.Require().Equal(http.StatusCreated, claiming.do(http.MethodPost, "/v1/agents/sessions", s.recorded(noTeam), nil))
 	asked := s.teamReads()
 
-	s.Equal(http.StatusNotFound, claiming.do(http.MethodPost, "/v1/agents/sessions", s.naming(s.configOf("red")), nil))
-	s.Equal(http.StatusCreated, claiming.do(http.MethodPost, "/v1/agents/sessions", s.naming(s.configOf("")), nil))
+	s.Equal(http.StatusNotFound, claiming.do(http.MethodPost, "/v1/agents/sessions", s.recorded(s.configOf("red")), nil))
+	s.Equal(http.StatusCreated, claiming.do(http.MethodPost, "/v1/agents/sessions", s.recorded(noTeam), nil))
 	s.Equal(asked, s.teamReads(), "Stream is not asked about the user it claims to be")
 }
 
@@ -812,7 +822,7 @@ func (s *AgentTeamsSuite) TestAChatRunningOnAnotherNodeIsWatchedOnlyByAUserStill
 func (s *AgentTeamsSuite) TestACallerWithNoTokenWatchingFromAnotherNodeIsInNoTeamWhoeverItClaimsToBe() {
 	other, _ := s.otherRouter(nil)
 	claiming := s.data.claiming(s.inTeams("red").userID)
-	opened := claiming.createSession(s.naming(s.configOf("")))
+	opened := claiming.createSession(s.recorded(s.configOf("")))
 	asked := s.teamReads()
 
 	_, status := claiming.on(other).watch("/v1/agents/sessions/" + opened.Id + "/events")
@@ -827,7 +837,7 @@ func (s *AgentTeamsSuite) TestASignedGuestInTheTeamWatchesAChatRunningOnAnotherN
 	other, _ := s.otherRouter(nil)
 	guest := s.data.createGuest()
 	s.teamsChat.PutUser(map[string]any{"id": guest.userID, "teams": []any{"red"}})
-	opened := guest.createSession(s.naming(s.configOf("red")))
+	opened := guest.createSession(s.recorded(s.configOf("red")))
 
 	_, status := guest.on(other).watch("/v1/agents/sessions/" + opened.Id + "/events")
 

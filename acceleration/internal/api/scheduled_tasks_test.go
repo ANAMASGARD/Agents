@@ -24,6 +24,7 @@ import (
 	"github.com/GetStream/Vision-Agents/acceleration/internal/api/reqctx"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/auth"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/channels"
+	"github.com/GetStream/Vision-Agents/acceleration/internal/config"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/conversation"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/harness"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/llm"
@@ -459,6 +460,21 @@ func TestScheduledTasksSuite(t *testing.T) {
 	testenv.RunParallelSuite(t, 4, func(worker int) *ScheduledTasksSuite {
 		return &ScheduledTasksSuite{RouterSuite: RouterSuite{database: fmt.Sprintf("scheduled_tasks_w%d", worker)}}
 	})
+}
+
+// ShadowScheduledTasksSuite reruns, with ROUTER_PERMISSIONS_MODE=shadow, the tests of
+// ScheduledTasksSuite whose guest or anonymous checks enforce answers with a 403 first.
+type ShadowScheduledTasksSuite struct{ ScheduledTasksSuite }
+
+func TestShadowScheduledTasksSuite(t *testing.T) {
+	runSuite(t, &ShadowScheduledTasksSuite{ScheduledTasksSuite{RouterSuite: RouterSuite{
+		database: "scheduled_tasks_shadow", permissionsMode: config.PermissionsShadow,
+	}}})
+}
+
+func (s *ShadowScheduledTasksSuite) BeforeTest(suiteName, testName string) {
+	runsOnly(s.T(), testName, "TestADeviceNamingNobodyListsNoTasks", "TestAMintedGuestManagesATaskTheyHaveOverRESTUnlessEnforced")
+	s.ScheduledTasksSuite.BeforeTest(suiteName, testName)
 }
 
 func (s *ScheduledTasksSuite) SetupSuite() {
@@ -4023,18 +4039,25 @@ func (s *ScheduledTasksSuite) TestATitleOrInstructionsOfOnlySpacesAreRefused() {
 }
 
 // A device that names nobody has no tasks of its own, so it lists none: an empty user id
-// must not read as every user. A verified user still lists their own, and a backend
-// naming nobody still lists the customer's.
+// must not read as every user. In enforce it is refused task.read before that; in shadow, the
+// default, it still lists, and must see nothing. A verified user still lists their own, and a
+// backend naming nobody still lists the customer's.
 func (s *ScheduledTasksSuite) TestADeviceNamingNobodyListsNoTasks() {
 	config := s.agentWithScheduling(nil)
 	user, other := s.data.createUser(), s.data.createUser()
 	mine := s.createTask(user, taskRequest(config))
 	theirs := s.createTask(other, taskRequest(config))
 
-	var nameless ScheduledTaskPage
-	s.Require().Equal(http.StatusOK, s.signedIn(auth.KindAnonymous, "", anonymous).
-		do(http.MethodGet, "/v1/agents/scheduled-tasks", nil, &nameless))
-	s.Empty(nameless.Items)
+	nameless := s.signedIn(auth.KindAnonymous, "", anonymous)
+	if s.enforced() {
+		status, failure := nameless.failure(http.MethodGet, "/v1/agents/scheduled-tasks", nil)
+		s.Equal(http.StatusForbidden, status)
+		s.Contains(failure, `"task.read"`)
+	} else {
+		var listed ScheduledTaskPage
+		s.Require().Equal(http.StatusOK, nameless.do(http.MethodGet, "/v1/agents/scheduled-tasks", nil, &listed))
+		s.Empty(listed.Items)
+	}
 
 	var own ScheduledTaskPage
 	s.Require().Equal(http.StatusOK, user.do(http.MethodGet, "/v1/agents/scheduled-tasks", nil, &own))

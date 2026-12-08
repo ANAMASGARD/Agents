@@ -2875,6 +2875,36 @@ func (c *testClient) watch(path string) (*websocket.Conn, int) {
 	return connection, response.StatusCode
 }
 
+// onTheGuestLine says whether the client's token kind, guest or anonymous, puts it on the
+// permission map's guest line, which has no session.voice, session.incognito, session.tools or
+// session.memory. A minted guest's token is of kind authenticated, so it does not count here.
+func (c *testClient) onTheGuestLine() bool {
+	return c.kind == guest || c.kind == anonymous
+}
+
+// enforced says whether the suite's router refuses a device what the permission map does not
+// give it. Production runs shadow by default, where a guest or an anonymous caller still reaches
+// it, so a shadow suite reruns the tests whose guest or anonymous checks enforce hides.
+func (s *RouterSuite) enforced() bool {
+	return cmp.Or(s.permissionsMode, config.PermissionsEnforce) == config.PermissionsEnforce
+}
+
+// runsOnly skips the test named test unless it is one of tests: a shadow suite reruns only the
+// tests of the suite it embeds whose answers the permission mode changes.
+func runsOnly(t *testing.T, test string, tests ...string) {
+	if !slices.Contains(tests, test) {
+		t.Skip("does not depend on the permission mode, run by the suite this one embeds")
+	}
+}
+
+// assertRefusedTheVoiceSocket checks that the session socket refuses device, which has no
+// session.voice, before the upgrade.
+func (s *RouterSuite) assertRefusedTheVoiceSocket(device *testClient) {
+	status, message := device.refusal("/v1/agents/socket")
+	s.Equal(http.StatusForbidden, status, string(device.kind))
+	s.Contains(message, `"session.voice"`, string(device.kind))
+}
+
 // refusal is what the router said when it refused to open a socket, for a test asserting
 // on the message as well as the status.
 func (c *testClient) refusal(path string) (int, string) {

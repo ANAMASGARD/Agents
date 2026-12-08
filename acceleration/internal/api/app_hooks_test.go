@@ -191,7 +191,8 @@ func (s *AppHooksSuite) TestAnotherUsersMessageReachesNoGuestsIncognitoSessionOf
 	defer release()
 	alice, bob := s.data.createGuest(), s.data.createGuest()
 
-	alices := alice.createSession(CreateSessionRequest{Agent: &config.Name, Incognito: pointerTo(true)})
+	// A guest has no session.incognito, so its backend opens the session for it.
+	alices := s.serverClient.actingFor(alice).createSession(CreateSessionRequest{Agent: &config.Name, Incognito: pointerTo(true)})
 
 	s.Regexp(routerMadeAgentID, alices.AgentId, "an incognito session runs under the config's agent id")
 	s.Equal(http.StatusOK, s.fromApp(s.appPath("/v1/chat/hooks/stream"), s.writtenBy(bob.userID, "agent:"+agentID, "is my order on its way?")))
@@ -207,7 +208,8 @@ func (s *AppHooksSuite) TestAnotherUsersMessageIsNeverAnsweredInAGuestsIncognito
 		Identity: store.AgentIdentity{AgentID: agentID}}
 	s.Require().NoError(s.store.AgentConfigs.Insert(context.Background(), &config))
 	alice, bob := s.data.createGuest(), s.data.createGuest()
-	alices := alice.createSession(CreateSessionRequest{Agent: &config.Name, Incognito: pointerTo(true)})
+	// A guest has no session.incognito, so its backend opens the session for it.
+	alices := s.serverClient.actingFor(alice).createSession(CreateSessionRequest{Agent: &config.Name, Incognito: pointerTo(true)})
 	ask := func(text string) {
 		s.Require().Equal(http.StatusAccepted, alice.do(http.MethodPost, "/v1/agents/sessions/"+alices.Id+"/responses",
 			CreateResponseRequest{Text: text, RequestId: pointerTo(s.utils.uuid())}, nil))
