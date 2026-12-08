@@ -20,9 +20,9 @@ type Checker struct {
 	logs quota.Throttle
 }
 
-// New returns the router's Checker. It logs a warning when mode is shadow or off, since end-user
-// devices are then not refused.
-func New(mode config.PermissionsMode, logger *slog.Logger) *Checker {
+// NewChecker returns the router's Checker. It logs a warning when mode is shadow or off, since
+// end-user devices are then not refused.
+func NewChecker(mode config.PermissionsMode, logger *slog.Logger) *Checker {
 	switch mode {
 	case config.PermissionsOff:
 		logger.Warn("permissions are off: end-user devices are refused nothing", "set", "ROUTER_PERMISSIONS_MODE")

@@ -35,7 +35,7 @@ func (s *CheckSuite) SetupTest() {
 }
 
 func (s *CheckSuite) checker(mode config.PermissionsMode) *Checker {
-	return New(mode, slog.New(slog.DiscardHandler))
+	return NewChecker(mode, slog.New(slog.DiscardHandler))
 }
 
 func (s *CheckSuite) counted(check string, name string) float64 {
@@ -173,7 +173,7 @@ func (s *CheckSuite) TestPermissionsOffAndShadowAreWarnedOf() {
 	} {
 		var logs bytes.Buffer
 
-		New(mode, slog.New(slog.NewTextHandler(&logs, nil)))
+		NewChecker(mode, slog.New(slog.NewTextHandler(&logs, nil)))
 
 		if warned == "" {
 			s.Empty(logs.String(), mode)
@@ -188,7 +188,7 @@ func (s *CheckSuite) TestPermissionsOffAndShadowAreWarnedOf() {
 // Catches shadow logging every request of an app, or one app's line hiding another's.
 func (s *CheckSuite) TestShadowLogsOnceAMinutePerAppAndOperation() {
 	var logs bytes.Buffer
-	checker := New(config.PermissionsShadow, slog.New(slog.NewTextHandler(&logs, nil)))
+	checker := NewChecker(config.PermissionsShadow, slog.New(slog.NewTextHandler(&logs, nil)))
 	logs.Reset()
 
 	checker.Operation(s.T().Context(), s.guest, "search", "a")

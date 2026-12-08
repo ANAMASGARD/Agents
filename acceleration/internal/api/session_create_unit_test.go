@@ -85,7 +85,7 @@ func TestADeviceStillLabelsAndShapesItsOwnSession(t *testing.T) {
 // through register.
 func TestCreateSessionRefusesItsRequestOverHTTP(t *testing.T) {
 	router := chi.NewRouter()
-	(&Server{permissions: permission.New(config.PermissionsEnforce, slog.New(slog.DiscardHandler))}).newAPI(router)
+	(&Server{permissions: permission.NewChecker(config.PermissionsEnforce, slog.New(slog.DiscardHandler))}).newAPI(router)
 
 	for body, refusal := range map[string]struct {
 		status int
@@ -112,7 +112,7 @@ func TestCreateSessionRefusesItsRequestOverHTTP(t *testing.T) {
 func sessionCreatedAs(t *testing.T, ctx context.Context, body string) (int, ErrorResponse) {
 	t.Helper()
 	router := chi.NewRouter()
-	(&Server{permissions: permission.New(config.PermissionsEnforce, slog.New(slog.DiscardHandler))}).newAPI(router)
+	(&Server{permissions: permission.NewChecker(config.PermissionsEnforce, slog.New(slog.DiscardHandler))}).newAPI(router)
 	request := httptest.NewRequestWithContext(reqctx.WithCustomer(ctx, "acme"), http.MethodPost, "/v1/agents/sessions",
 		strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
