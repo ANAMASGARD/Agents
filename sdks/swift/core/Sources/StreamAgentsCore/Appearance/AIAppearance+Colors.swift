@@ -150,9 +150,19 @@ extension AIAppearance {
         /// fifth are ignored.
         public lazy var voiceVisualization: [UIColor] = [colors.accentPrimary]
 
+        /// The palette of `VoiceGlow` and `VoiceWave` while the user is speaking (`.listening`).
+        public lazy var voiceListeningVisualization: [UIColor] = [colors.accentError, colors.accentWarning]
+
         // ``voiceVisualization``, or the accent when it was emptied.
         package var voiceVisualizationPalette: [UIColor] {
             voiceVisualization.isEmpty ? [colors.accentPrimary] : voiceVisualization
+        }
+
+        // ``voiceListeningVisualization``, or the warm accent fallback when emptied.
+        package var voiceListeningVisualizationPalette: [UIColor] {
+            voiceListeningVisualization.isEmpty
+                ? [colors.accentError, colors.accentWarning]
+                : voiceListeningVisualization
         }
 
         public nonisolated init(tokens: DesignSystemTokens = DesignSystemTokens()) {

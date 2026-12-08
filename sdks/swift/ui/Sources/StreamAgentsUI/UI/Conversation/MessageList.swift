@@ -187,20 +187,22 @@ public struct MessageList<
 @available(iOS 15.0, macOS 12.0, *)
 public struct DefaultSessionEmptyState: View {
     @Injected(\.aiAppearance.tokens.colors) private var tokenColors
+    @Injected(\.aiAppearance.tokens.fonts) private var tokenFonts
+    @Injected(\.aiAppearance.tokens.layout) private var layout
 
     public init() {}
 
     public var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: layout.spacingXs) {
             Text("How can I help?")
-                .font(.title3.weight(.semibold))
+                .font(tokenFonts.title3.weight(.semibold))
                 .foregroundStyle(Color(tokenColors.textPrimary))
             Text("Ask anything to start the conversation.")
-                .font(.subheadline)
+                .font(tokenFonts.subheadline)
                 .foregroundStyle(Color(tokenColors.textSecondary))
         }
         .multilineTextAlignment(.center)
-        .padding(24)
+        .padding(layout.spacingXl)
     }
 }
 
@@ -208,15 +210,17 @@ public struct DefaultSessionEmptyState: View {
 @available(iOS 15.0, macOS 12.0, *)
 public struct DefaultSessionConnectingState: View {
     @Injected(\.aiAppearance.tokens.colors) private var tokenColors
+    @Injected(\.aiAppearance.tokens.fonts) private var tokenFonts
+    @Injected(\.aiAppearance.tokens.layout) private var layout
 
     public init() {}
 
     public var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: layout.spacingSm) {
             ProgressView()
                 .tint(Color(tokenColors.accentPrimary))
             Text("Connecting…")
-                .font(.subheadline)
+                .font(tokenFonts.subheadline)
                 .foregroundStyle(Color(tokenColors.textSecondary))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -234,6 +238,7 @@ public struct DefaultSessionFooter: View {
 
     @Environment(\.showToolCalls) private var envShowToolCalls
     @Injected(\.aiAppearance.tokens.colors) private var tokenColors
+    @Injected(\.aiAppearance.tokens.fonts) private var tokenFonts
     @Injected(\.aiAppearance.tokens.layout) private var layout
 
     public init(state: AgentSessionState, showToolCalls: Bool? = nil) {
@@ -256,7 +261,7 @@ public struct DefaultSessionFooter: View {
                         .controlSize(.mini)
                         .tint(Color(tokenColors.accentPrimary))
                     Text(label)
-                        .font(.footnote)
+                        .font(tokenFonts.footnote)
                         .foregroundStyle(Color(tokenColors.textSecondary))
                 }
             }
@@ -272,25 +277,25 @@ public struct DefaultSessionFooter: View {
             }
 
             if case let .error(message, _, canRetry) = state.status {
-                HStack(spacing: 10) {
+                HStack(spacing: layout.spacingXs) {
                     Image(systemName: "exclamationmark.circle.fill")
                         .foregroundStyle(Color(tokenColors.accentError))
                     Text(message)
-                        .font(.footnote)
+                        .font(tokenFonts.footnote)
                         .foregroundStyle(Color(tokenColors.textPrimary))
                         .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 8)
+                    Spacer(minLength: layout.spacingXs)
                     if canRetry {
                         Button("Retry") { state.retry() }
-                            .font(.footnote.weight(.semibold))
+                            .font(tokenFonts.footnoteBold)
                             .foregroundStyle(Color(tokenColors.accentPrimary))
                     }
                     Button("Dismiss") { state.clearError() }
-                        .font(.footnote)
+                        .font(tokenFonts.footnote)
                         .foregroundStyle(Color(tokenColors.textSecondary))
                 }
                 .padding(.horizontal, layout.spacingSm)
-                .padding(.vertical, 10)
+                .padding(.vertical, layout.spacingXs)
                 .background(
                     Color(tokenColors.accentError).opacity(0.08),
                     in: RoundedRectangle(cornerRadius: layout.radiusLg, style: .continuous)

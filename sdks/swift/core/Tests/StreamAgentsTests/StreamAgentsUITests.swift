@@ -2,6 +2,7 @@ import Foundation
 import StreamAgentsCore
 import StreamAgentsUI
 import StreamAgentsVoice
+import StreamCoreUI
 import SwiftUI
 import Testing
 
@@ -96,6 +97,23 @@ import Testing
         #expect(DefaultAgentSessionComponentFactory.shared === DefaultAgentSessionComponentFactory.shared)
         #expect(DefaultMessageComposerFactory.shared === DefaultMessageComposerFactory.shared)
         #expect(DefaultVoiceViewFactory.shared === DefaultVoiceViewFactory.shared)
+    }
+
+    @Test func appearanceColorsDeriveLazilyFromDesignSystemTokens() {
+        let tokens = DesignSystemTokens()
+        tokens.colors.accentWarning = .systemPurple
+        tokens.colors.accentError = .systemPink
+        tokens.colors.accentPrimary = .systemTeal
+
+        let appearance = AIAppearance(tokens: tokens)
+        #expect(appearance.tokens.colors.accentWarning == .systemPurple)
+        #expect(appearance.tokens.colors.buttonPrimaryBackground == .systemTeal)
+        #expect(appearance.tokens.colors.buttonDestructiveBackground == .systemPink)
+        #expect(appearance.colors.toolCallFailure == .systemPink)
+        #expect(appearance.colors.toolCallAccent == .systemTeal)
+        #expect(appearance.colors.voiceVisualization == [.systemTeal])
+        #expect(appearance.colors.voiceListeningVisualization == [.systemPink, .systemPurple])
+        #expect(!VoiceIndicator.defaultListeningColors.isEmpty)
     }
 }
 

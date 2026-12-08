@@ -12,6 +12,7 @@ public struct SourcesRow: View {
     public let sources: [MessagePart.Source]
 
     @Injected(\.aiAppearance.tokens.colors) private var tokenColors
+    @Injected(\.aiAppearance.tokens.fonts) private var tokenFonts
     @Injected(\.aiAppearance.tokens.layout) private var layout
 
     public init(sources: [MessagePart.Source]) {
@@ -27,25 +28,25 @@ public struct SourcesRow: View {
                 HStack(spacing: layout.spacingXs) {
                     ForEach(valid) { source in
                         Link(destination: source.url) {
-                            HStack(spacing: 6) {
+                            HStack(spacing: layout.spacingXxs) {
                                 Image(systemName: "link")
-                                    .font(.caption2.weight(.semibold))
+                                    .font(tokenFonts.caption1.weight(.semibold))
                                     .foregroundStyle(Color(tokenColors.accentPrimary))
-                                VStack(alignment: .leading, spacing: 1) {
+                                VStack(alignment: .leading, spacing: layout.spacingXxxs) {
                                     Text(source.title)
-                                        .font(.caption.weight(.medium))
+                                        .font(tokenFonts.caption1.weight(.medium))
                                         .foregroundStyle(Color(tokenColors.textPrimary))
                                         .lineLimit(1)
                                     if let host = source.url.host {
                                         Text(host)
-                                            .font(.caption2)
+                                            .font(tokenFonts.caption1)
                                             .foregroundStyle(Color(tokenColors.textSecondary))
                                             .lineLimit(1)
                                     }
                                 }
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
+                            .padding(.horizontal, layout.spacingSm)
+                            .padding(.vertical, layout.buttonPaddingYSm)
                             .background(
                                 Color(tokenColors.backgroundCoreSurfaceDefault),
                                 in: RoundedRectangle(cornerRadius: layout.radiusMd, style: .continuous)

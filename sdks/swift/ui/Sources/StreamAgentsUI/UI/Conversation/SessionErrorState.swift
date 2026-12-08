@@ -15,6 +15,8 @@ public struct SessionErrorState: View {
     public let isOffline: Bool
 
     @Injected(\.aiAppearance.tokens.colors) private var tokenColors
+    @Injected(\.aiAppearance.tokens.fonts) private var tokenFonts
+    @Injected(\.aiAppearance.tokens.layout) private var layout
 
     public init(
         failed: SessionConnectionState.Failed,
@@ -40,32 +42,32 @@ public struct SessionErrorState: View {
     }
 
     public var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: layout.spacingSm) {
             ZStack {
                 Circle()
                     .fill(Color(tokenColors.backgroundCoreSurfaceSubtle))
                     .frame(width: 56, height: 56)
                 Image(systemName: isOffline ? "wifi.slash" : "exclamationmark.triangle")
-                    .font(.system(size: 24, weight: .medium))
+                    .font(tokenFonts.title2.weight(.medium))
                     .foregroundStyle(Color(isOffline ? tokenColors.textSecondary : tokenColors.accentError))
             }
             Text(isOffline ? "You're offline" : "Couldn't connect")
-                .font(.headline)
+                .font(tokenFonts.headline)
                 .foregroundStyle(Color(tokenColors.textPrimary))
             Text(failed.message)
-                .font(.subheadline)
+                .font(tokenFonts.subheadline)
                 .foregroundStyle(Color(tokenColors.textSecondary))
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             Button("Retry", action: onRetry)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Color(tokenColors.textOnAccent))
-                .padding(.horizontal, 24)
-                .padding(.vertical, 10)
-                .background(Color(tokenColors.accentPrimary), in: Capsule())
-                .padding(.top, 4)
+                .font(tokenFonts.subheadline.weight(.semibold))
+                .foregroundStyle(Color(tokenColors.buttonPrimaryTextOnAccent))
+                .padding(.horizontal, layout.spacingXl)
+                .padding(.vertical, layout.buttonPaddingYMd)
+                .background(Color(tokenColors.buttonPrimaryBackground), in: Capsule())
+                .padding(.top, layout.spacingXxs)
         }
-        .padding(32)
+        .padding(layout.spacing2xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
@@ -80,6 +82,7 @@ public struct OfflineBanner: View {
     public let retryLabel: String
 
     @Injected(\.aiAppearance.tokens.colors) private var tokenColors
+    @Injected(\.aiAppearance.tokens.fonts) private var tokenFonts
     @Injected(\.aiAppearance.tokens.layout) private var layout
 
     public init(
@@ -95,26 +98,26 @@ public struct OfflineBanner: View {
     }
 
     public var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: layout.spacingSm) {
             Image(systemName: "wifi.slash")
-                .font(.system(size: 16, weight: .semibold))
+                .font(.system(size: layout.iconSizeSm, weight: .semibold))
                 .foregroundStyle(Color(tokenColors.accentError))
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: layout.spacingXxxs) {
                 Text(title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(tokenFonts.subheadline.weight(.semibold))
                     .foregroundStyle(Color(tokenColors.textPrimary))
                 Text(message)
-                    .font(.caption)
+                    .font(tokenFonts.caption1)
                     .foregroundStyle(Color(tokenColors.textSecondary))
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: layout.spacingXs)
             Button(retryLabel, action: onRetry)
-                .font(.caption.weight(.semibold))
+                .font(tokenFonts.caption1.weight(.semibold))
                 .foregroundStyle(Color(tokenColors.accentPrimary))
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, layout.spacingSm)
+        .padding(.vertical, layout.spacingXs)
         .background(
             Color(tokenColors.accentError).opacity(0.10),
             in: RoundedRectangle(cornerRadius: layout.radiusLg, style: .continuous)
@@ -124,6 +127,6 @@ public struct OfflineBanner: View {
                 .strokeBorder(Color(tokenColors.accentError).opacity(0.28), lineWidth: 1)
         )
         .padding(.horizontal, layout.spacingMd)
-        .padding(.vertical, 6)
+        .padding(.vertical, layout.spacingXxs)
     }
 }
