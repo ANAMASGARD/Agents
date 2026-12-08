@@ -82,10 +82,9 @@ func (r SessionResult) Err() error {
 	return &DeniedError{Missing: r.Missing}
 }
 
-// CheckSession decides what a device with set may have of a session with features. inherited are
-// the permissions the session it carries on already used, which are not asked for again. In
-// shadow it counts each feature enforce would refuse or take out in WouldRefuse.
-func CheckSession(mode config.PermissionsMode, set Set, features Features, inherited []Name) SessionResult {
+// decideSession decides what a device with set may have of a session with features. inherited are
+// the permissions the session it carries on already used, which are not asked for again.
+func decideSession(mode config.PermissionsMode, set Set, features Features, inherited []Name) SessionResult {
 	if mode == config.PermissionsOff {
 		return SessionResult{}
 	}
@@ -104,9 +103,6 @@ func CheckSession(mode config.PermissionsMode, set Set, features Features, inher
 		return result
 	}
 	result.Shadow = true
-	for _, name := range slices.Concat(dropped, missing) {
-		WouldRefuse.WithLabelValues("session", string(set.Line()), string(name)).Inc()
-	}
 	return result
 }
 
@@ -122,9 +118,8 @@ type OperationResult struct {
 	Shadow bool
 }
 
-// CheckOperation decides whether a device with set may call operation. In shadow it counts an
-// operation enforce would refuse in WouldRefuse.
-func CheckOperation(mode config.PermissionsMode, set Set, operation string) OperationResult {
+// decideOperation decides whether a device with set may call operation.
+func decideOperation(mode config.PermissionsMode, set Set, operation string) OperationResult {
 	if mode == config.PermissionsOff {
 		return OperationResult{}
 	}
@@ -137,7 +132,6 @@ func CheckOperation(mode config.PermissionsMode, set Set, operation string) Oper
 		}
 	}
 	if mode == config.PermissionsShadow {
-		WouldRefuse.WithLabelValues("operation", string(set.Line()), operation).Inc()
 		result.Shadow = true
 		return result
 	}

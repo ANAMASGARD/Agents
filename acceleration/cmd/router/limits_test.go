@@ -82,27 +82,6 @@ func (s *LimitsSuite) TestOffAndShadowAreWarnedOf() {
 	}
 }
 
-func (s *LimitsSuite) TestPermissionsOffAndShadowAreWarnedOf() {
-	for mode, warned := range map[config.PermissionsMode]string{
-		config.PermissionsOff:     "permissions are off",
-		config.PermissionsShadow:  "permissions are in shadow",
-		config.PermissionsEnforce: "",
-	} {
-		var logs bytes.Buffer
-		s.settings.Permissions.Mode = mode
-
-		warnPermissions(s.settings, slog.New(slog.NewTextHandler(&logs, nil)))
-
-		if warned == "" {
-			s.Empty(logs.String(), mode)
-			continue
-		}
-		s.Contains(logs.String(), "level=WARN", mode)
-		s.Contains(logs.String(), warned, mode)
-		s.Contains(logs.String(), "ROUTER_PERMISSIONS_MODE", mode)
-	}
-}
-
 func (s *LimitsSuite) TestTheCostAnomalyCheckRunsWhereThereIsAChannelAndPostgres() {
 	logger := slog.New(slog.DiscardHandler)
 	db := &store.Store{}

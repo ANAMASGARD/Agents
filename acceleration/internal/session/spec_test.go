@@ -2,6 +2,7 @@ package session
 
 import (
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -553,10 +554,11 @@ func (s *SpecSuite) TestAReopenKeepsTheRowsTagsAndFillsTheLimitWithTheConfigsInK
 func (s *SpecSuite) TestDropTakesOutEveryFeaturePermissionCanTakeOut() {
 	spec := Spec{Scheduling: store.AgentScheduling{Enabled: true}}
 	nothing := permission.For("", routing.Caller{})
-	dropped := permission.CheckSession(config.PermissionsEnforce, nothing, spec.features(), nil).Drop()
+	checker := permission.New(config.PermissionsEnforce, slog.New(slog.DiscardHandler))
+	dropped := checker.Session(s.T().Context(), nothing, spec.features(), nil, "", "").Drop()
 	s.Require().NotEmpty(dropped)
 
 	spec.drop(dropped)
 
-	s.Empty(permission.CheckSession(config.PermissionsEnforce, nothing, spec.features(), nil).Drop())
+	s.Empty(checker.Session(s.T().Context(), nothing, spec.features(), nil, "", "").Drop())
 }

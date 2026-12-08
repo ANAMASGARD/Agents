@@ -22,7 +22,6 @@ import (
 	"github.com/GetStream/Vision-Agents/acceleration/internal/agent"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/audiofloor"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/auth"
-	"github.com/GetStream/Vision-Agents/acceleration/internal/config"
 	persistent "github.com/GetStream/Vision-Agents/acceleration/internal/conversation"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/decisionrouter"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/goroutine"
@@ -193,10 +192,8 @@ type ManagerOptions struct {
 	// Zero is defaultDetachedGrace.
 	DetachedGrace time.Duration
 	Logger        *slog.Logger
-	// PermissionsMode is ROUTER_PERMISSIONS_MODE for the features of a session a device opened
-	// (Spec.OpenedByRequest). cmd/router passes the configured mode (shadow by default); empty, as
-	// in tests that build a Manager by hand, enforces.
-	PermissionsMode config.PermissionsMode
+	// Permissions decides the features of a session a device opened (Spec.OpenedByRequest).
+	Permissions *permission.Checker
 }
 
 // defaultDetachedGrace is long enough to finish a connector login in another tab, or to leave
@@ -208,9 +205,6 @@ type Manager struct {
 	// forkReadLogs throttles the line a reopened fork whose parent's channel cannot be read
 	// logs, to once a minute per app: every reopen of its forks would say so.
 	forkReadLogs quota.Throttle
-	// wouldRefuseLogs throttles the line shadow logs for a session feature it would take out or
-	// refuse, to once a minute per app: every guest session of an app would say so.
-	wouldRefuseLogs quota.Throttle
 
 	// hookPins are the apps hooks came from, by the call or channel they named.
 	hookPinsMu sync.Mutex
@@ -3076,7 +3070,7 @@ func threadShaped(folded string) bool {
 }
 
 // checkPermissions takes out of spec the features its caller has no permission for that it goes
-// without, and refuses the ones it needs (permission.CheckSession). Only a session a device's
+// without, and refuses the ones it needs (permission.Checker.Session). Only a session a device's
 // request opened is checked. In shadow it takes out and refuses nothing, and logs what enforce
 // would have.
 func (m *Manager) checkPermissions(ctx context.Context, spec *Spec) error {
@@ -3088,12 +3082,8 @@ func (m *Manager) checkPermissions(ctx context.Context, spec *Spec) error {
 		return nil
 	}
 	set := permission.For(spec.CallerKind, spec.Caller)
-	result := permission.CheckSession(m.options.PermissionsMode, set, spec.features(), inherited)
+	result := m.options.Permissions.Session(ctx, set, spec.features(), inherited, spec.CustomerID, spec.ID)
 	spec.drop(result.Drop())
-	if result.Shadow && m.wouldRefuseLogs.Due(spec.CustomerID, time.Minute) {
-		m.logger.InfoContext(ctx, "would refuse a device a session feature", "app_id", spec.CustomerID,
-			"session", spec.ID, "kind", set.Line(), "missing", result.Missing, "dropped", result.Dropped)
-	}
 	return stack.Wrap(result.Err())
 }
 

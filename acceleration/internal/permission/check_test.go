@@ -1,6 +1,9 @@
 package permission
 
 import (
+	"bytes"
+	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
@@ -31,13 +34,17 @@ func (s *CheckSuite) SetupTest() {
 	}
 }
 
+func (s *CheckSuite) checker(mode config.PermissionsMode) *Checker {
+	return New(mode, slog.New(slog.DiscardHandler))
+}
+
 func (s *CheckSuite) counted(check string, name string) float64 {
 	return testutil.ToFloat64(WouldRefuse.WithLabelValues(check, string(auth.KindGuest), name))
 }
 
 // Catches a feature moved from refused to dropped, or one left out: the refusal names each in order.
 func (s *CheckSuite) TestEnforceRefusesAGuestEachRequiredFeatureInOrder() {
-	result := CheckSession(config.PermissionsEnforce, s.guest, s.every, nil)
+	result := decideSession(config.PermissionsEnforce, s.guest, s.every, nil)
 
 	s.Equal([]Name{SessionVoice, SessionVideo, SessionIncognito, SessionNavigate, SessionMemory,
 		SessionTools, SessionConnectors}, result.Missing)
@@ -46,7 +53,7 @@ func (s *CheckSuite) TestEnforceRefusesAGuestEachRequiredFeatureInOrder() {
 
 // Catches search or scheduling refused instead of taken out, or taken out unsorted.
 func (s *CheckSuite) TestEnforceDropsSearchAndSchedulingSorted() {
-	result := CheckSession(config.PermissionsEnforce, s.guest, Features{Search: true, Scheduling: true}, nil)
+	result := decideSession(config.PermissionsEnforce, s.guest, Features{Search: true, Scheduling: true}, nil)
 
 	s.NoError(result.Err())
 	s.Equal([]Name{SearchRun, TaskManage}, result.Drop())
@@ -54,7 +61,7 @@ func (s *CheckSuite) TestEnforceDropsSearchAndSchedulingSorted() {
 
 // Catches a feature that is off being dropped or refused anyway.
 func (s *CheckSuite) TestAFeatureThatIsOffIsNeitherDroppedNorRefused() {
-	result := CheckSession(config.PermissionsEnforce, s.guest, Features{Scheduling: true}, nil)
+	result := decideSession(config.PermissionsEnforce, s.guest, Features{Scheduling: true}, nil)
 
 	s.Equal([]Name{TaskManage}, result.Drop())
 	s.Nil(result.Missing)
@@ -62,7 +69,7 @@ func (s *CheckSuite) TestAFeatureThatIsOffIsNeitherDroppedNorRefused() {
 
 // Catches a carry-on asked again for what the session it carries on already used.
 func (s *CheckSuite) TestInheritedPermissionsAreNotAskedForAgain() {
-	result := CheckSession(config.PermissionsEnforce, s.guest, Features{Voice: true, Tools: true, Search: true},
+	result := decideSession(config.PermissionsEnforce, s.guest, Features{Voice: true, Tools: true, Search: true},
 		[]Name{SessionVoice, SearchRun})
 
 	s.Equal([]Name{SessionTools}, result.Missing)
@@ -71,7 +78,7 @@ func (s *CheckSuite) TestInheritedPermissionsAreNotAskedForAgain() {
 
 // Catches a caller with every permission losing a feature.
 func (s *CheckSuite) TestASignedInUserKeepsEveryFeature() {
-	result := CheckSession(config.PermissionsEnforce, s.user, s.every, nil)
+	result := decideSession(config.PermissionsEnforce, s.user, s.every, nil)
 
 	s.NoError(result.Err())
 	s.Nil(result.Drop())
@@ -81,7 +88,7 @@ func (s *CheckSuite) TestASignedInUserKeepsEveryFeature() {
 func (s *CheckSuite) TestOffChecksNothing() {
 	before := s.counted("session", string(SessionVoice))
 
-	result := CheckSession(config.PermissionsOff, s.guest, s.every, nil)
+	result := s.checker(config.PermissionsOff).Session(s.T().Context(), s.guest, s.every, nil, "app", "session")
 
 	s.Equal(SessionResult{}, result)
 	s.Equal(before, s.counted("session", string(SessionVoice)))
@@ -91,7 +98,8 @@ func (s *CheckSuite) TestOffChecksNothing() {
 func (s *CheckSuite) TestShadowRefusesAndDropsNothingButCountsIt() {
 	voice, search := s.counted("session", string(SessionVoice)), s.counted("session", string(SearchRun))
 
-	result := CheckSession(config.PermissionsShadow, s.guest, Features{Voice: true, Search: true}, nil)
+	result := s.checker(config.PermissionsShadow).Session(s.T().Context(), s.guest, Features{Voice: true, Search: true},
+		nil, "app", "session")
 
 	s.NoError(result.Err())
 	s.Nil(result.Drop())
@@ -106,7 +114,7 @@ func (s *CheckSuite) TestShadowRefusesAndDropsNothingButCountsIt() {
 func (s *CheckSuite) TestShadowCountsNoFeatureThatIsOff() {
 	search := s.counted("session", string(SearchRun))
 
-	result := CheckSession(config.PermissionsShadow, s.guest, Features{}, nil)
+	result := s.checker(config.PermissionsShadow).Session(s.T().Context(), s.guest, Features{}, nil, "app", "session")
 
 	s.False(result.Shadow)
 	s.Equal(search, s.counted("session", string(SearchRun)))
@@ -120,28 +128,28 @@ func (s *CheckSuite) TestUsesNamesRefusedAndDroppedFeatures() {
 
 // Catches enforce admitting an operation the guest may not call.
 func (s *CheckSuite) TestEnforceRefusesAnOperationWithMissingPermissions() {
-	result := CheckOperation(config.PermissionsEnforce, s.guest, "search")
+	result := decideOperation(config.PermissionsEnforce, s.guest, "search")
 
 	s.Equal(OperationResult{Listed: true, Missing: []Name{SearchRun}, Refuse: true}, result)
 }
 
 // Catches an operation Operations does not name being admitted.
 func (s *CheckSuite) TestEnforceRefusesAnUnlistedOperation() {
-	result := CheckOperation(config.PermissionsEnforce, s.user, "deleteAgent")
+	result := decideOperation(config.PermissionsEnforce, s.user, "deleteAgent")
 
 	s.Equal(OperationResult{Refuse: true}, result)
 }
 
 // Catches an operation refused to a caller that has what it needs.
 func (s *CheckSuite) TestEnforceAdmitsAnOperationTheCallerMayCall() {
-	s.Equal(OperationResult{Listed: true}, CheckOperation(config.PermissionsEnforce, s.guest, "createSession"))
+	s.Equal(OperationResult{Listed: true}, decideOperation(config.PermissionsEnforce, s.guest, "createSession"))
 }
 
 // Catches shadow refusing an operation, or not counting it.
 func (s *CheckSuite) TestShadowAdmitsAnOperationButCountsIt() {
 	before := s.counted("operation", "search")
 
-	result := CheckOperation(config.PermissionsShadow, s.guest, "search")
+	result := s.checker(config.PermissionsShadow).Operation(s.T().Context(), s.guest, "search", "app")
 
 	s.False(result.Refuse)
 	s.True(result.Shadow)
@@ -152,6 +160,45 @@ func (s *CheckSuite) TestShadowAdmitsAnOperationButCountsIt() {
 func (s *CheckSuite) TestOffRefusesNoOperation() {
 	before := s.counted("operation", "deleteAgent")
 
-	s.Equal(OperationResult{}, CheckOperation(config.PermissionsOff, s.guest, "deleteAgent"))
+	s.Equal(OperationResult{}, s.checker(config.PermissionsOff).Operation(s.T().Context(), s.guest, "deleteAgent", "app"))
 	s.Equal(before, s.counted("operation", "deleteAgent"))
+}
+
+// Catches a router started in off or shadow without saying so, or enforce warning of nothing.
+func (s *CheckSuite) TestPermissionsOffAndShadowAreWarnedOf() {
+	for mode, warned := range map[config.PermissionsMode]string{
+		config.PermissionsOff:     "permissions are off",
+		config.PermissionsShadow:  "permissions are in shadow",
+		config.PermissionsEnforce: "",
+	} {
+		var logs bytes.Buffer
+
+		New(mode, slog.New(slog.NewTextHandler(&logs, nil)))
+
+		if warned == "" {
+			s.Empty(logs.String(), mode)
+			continue
+		}
+		s.Contains(logs.String(), "level=WARN", mode)
+		s.Contains(logs.String(), warned, mode)
+		s.Contains(logs.String(), "ROUTER_PERMISSIONS_MODE", mode)
+	}
+}
+
+// Catches shadow logging every request of an app, or one app's line hiding another's.
+func (s *CheckSuite) TestShadowLogsOnceAMinutePerAppAndOperation() {
+	var logs bytes.Buffer
+	checker := New(config.PermissionsShadow, slog.New(slog.NewTextHandler(&logs, nil)))
+	logs.Reset()
+
+	checker.Operation(s.T().Context(), s.guest, "search", "a")
+	checker.Operation(s.T().Context(), s.guest, "search", "a")
+	checker.Operation(s.T().Context(), s.guest, "search", "b")
+	checker.Operation(s.T().Context(), s.guest, "deleteAgent", "a")
+	checker.Session(s.T().Context(), s.guest, Features{Voice: true}, nil, "a", "s1")
+	checker.Session(s.T().Context(), s.guest, Features{Voice: true}, nil, "a", "s2")
+
+	s.Equal(3, strings.Count(logs.String(), "would refuse a device an operation"))
+	s.Equal(1, strings.Count(logs.String(), "would refuse a device a session feature"))
+	s.Contains(logs.String(), "session=s1")
 }

@@ -52,7 +52,6 @@ import (
 	"github.com/GetStream/Vision-Agents/acceleration/internal/auth"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/channels"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/concurrency"
-	"github.com/GetStream/Vision-Agents/acceleration/internal/config"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/connectors/core"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/connectors/credentialstores/pgsealed"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/connectors/slackapps"
@@ -254,10 +253,8 @@ type Options struct {
 	// where the tenant is a header rather than something anybody proved. Empty means
 	// noauth, matching Auth being absent.
 	AuthMode auth.Mode
-	// PermissionsMode is how much of an end user's permissions a device is held to
-	// (ROUTER_PERMISSIONS_MODE). cmd/router passes the configured mode (shadow by default);
-	// empty, as in tests that build a Server by hand, enforces.
-	PermissionsMode config.PermissionsMode
+	// Permissions decides what an end user's device may call (ROUTER_PERMISSIONS_MODE).
+	Permissions *permission.Checker
 	// DataRetention is how long a customer moving away has to finish, which is how long
 	// their changes are recorded for.
 	DataRetention time.Duration
@@ -408,7 +405,7 @@ type Server struct {
 	manageAuth       auth.ManageAuthenticator
 	authenticator    auth.Authenticator
 	authMode         auth.Mode
-	permissionsMode  config.PermissionsMode
+	permissions      *permission.Checker
 	dataRetention    time.Duration
 	exportWritesWait time.Duration
 	exportLineWait   time.Duration
@@ -439,9 +436,6 @@ type Server struct {
 	// forkRecallLogs throttles the line a reopened fork whose parent's turns cannot be read
 	// logs, to once a minute per app.
 	forkRecallLogs quota.Throttle
-	// wouldRefuseLogs throttles the line shadow logs for a device it would refuse, to once a
-	// minute per app and operation.
-	wouldRefuseLogs quota.Throttle
 	// connectorSecrets seals consent attempts; credentials stores what a consent got. Both
 	// are nil when connectors are off.
 	connectorSecrets *auth.Sealer
@@ -670,7 +664,7 @@ func NewServer(options Options, with ...Option) (*Server, error) {
 		dashboardURL:       options.DashboardURL,
 		authenticator:      authenticator,
 		authMode:           authMode,
-		permissionsMode:    options.PermissionsMode,
+		permissions:        options.Permissions,
 		dataRetention:      retention,
 		exportWritesWait:   exportWritesWait,
 		exportLineWait:     exportLineWait,
@@ -1373,18 +1367,12 @@ func (s *Server) refuseClientSide(w http.ResponseWriter, r *http.Request) bool {
 // and reports whether it did. In shadow it only logs and counts what it would refuse.
 func (s *Server) refuseWithoutPermission(w http.ResponseWriter, r *http.Request, operation string) bool {
 	ctx := r.Context()
-	if _, known := CustomerFrom(ctx); !known || ServerSideFrom(ctx) {
+	customer, known := CustomerFrom(ctx)
+	if !known || ServerSideFrom(ctx) {
 		return false
 	}
 	set := permission.For(KindFrom(ctx), CallerFrom(ctx))
-	check := permission.CheckOperation(s.permissionsMode, set, operation)
-	if check.Shadow {
-		if customer, _ := CustomerFrom(ctx); s.wouldRefuseLogs.Due(customer+"\x00"+operation, time.Minute) {
-			s.logger.InfoContext(ctx, "would refuse a device an operation",
-				"kind", set.Line(), "operation", operation, "listed", check.Listed, "missing", check.Missing)
-		}
-		return false
-	}
+	check := s.permissions.Operation(ctx, set, operation, customer)
 	if !check.Refuse {
 		return false
 	}

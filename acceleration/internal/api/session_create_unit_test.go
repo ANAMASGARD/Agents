@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,6 +15,8 @@ import (
 	"github.com/GetStream/Vision-Agents/acceleration/internal/api/apierr"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/api/reqctx"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/auth"
+	"github.com/GetStream/Vision-Agents/acceleration/internal/config"
+	"github.com/GetStream/Vision-Agents/acceleration/internal/permission"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/quote"
 )
 
@@ -82,7 +85,7 @@ func TestADeviceStillLabelsAndShapesItsOwnSession(t *testing.T) {
 // through register.
 func TestCreateSessionRefusesItsRequestOverHTTP(t *testing.T) {
 	router := chi.NewRouter()
-	(&Server{}).newAPI(router)
+	(&Server{permissions: permission.New(config.PermissionsEnforce, slog.New(slog.DiscardHandler))}).newAPI(router)
 
 	for body, refusal := range map[string]struct {
 		status int
@@ -109,7 +112,7 @@ func TestCreateSessionRefusesItsRequestOverHTTP(t *testing.T) {
 func sessionCreatedAs(t *testing.T, ctx context.Context, body string) (int, ErrorResponse) {
 	t.Helper()
 	router := chi.NewRouter()
-	(&Server{}).newAPI(router)
+	(&Server{permissions: permission.New(config.PermissionsEnforce, slog.New(slog.DiscardHandler))}).newAPI(router)
 	request := httptest.NewRequestWithContext(reqctx.WithCustomer(ctx, "acme"), http.MethodPost, "/v1/agents/sessions",
 		strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
