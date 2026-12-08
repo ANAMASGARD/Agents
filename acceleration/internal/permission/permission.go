@@ -60,7 +60,7 @@ var kinds = map[auth.Kind]permissions{
 	auth.KindServer:        of(All...),
 	auth.KindAuthenticated: of(All...),
 	auth.KindGuest:         guest,
-	// The app chose to let anonymous devices in, so they get the guest line.
+	// The app chose to let anonymous devices in, so they get the guest permissions.
 	auth.KindAnonymous: guest,
 }
 
@@ -70,8 +70,8 @@ type Set struct {
 	permissions permissions
 }
 
-// For is the Set of a caller. A guest the router minted has a token of kind authenticated, so
-// caller.Guest is what puts it on the guest line.
+// For returns the Set of a caller. The router mints a guest with a token of kind authenticated, so
+// For reads caller.Guest to give it the guest permissions.
 func For(kind auth.Kind, caller routing.Caller) Set {
 	line := kind
 	switch {
@@ -87,8 +87,8 @@ func For(kind auth.Kind, caller routing.Caller) Set {
 	return Set{line: line, permissions: granted}
 }
 
-// Line is the kind whose line of the map the Set was read from, or empty for a kind the map does
-// not have. A metric labels a caller with it, so a minted guest counts as a guest.
+// Line is the kind whose permissions the Set holds, or empty for an unknown kind. Metrics label a
+// caller with it, so a minted guest counts as a guest.
 func (s Set) Line() auth.Kind {
 	return s.line
 }

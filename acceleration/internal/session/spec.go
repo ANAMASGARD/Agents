@@ -141,19 +141,15 @@ type Spec struct {
 	// anonymous caller may go by any name, so the name alone cannot be what one person's
 	// conversation is kept from another by. The API fills it in from the credential.
 	CallerKind auth.Kind
-	// OpenedByRequest is a session a request opened or carried on (createSession, the socket, a
-	// fork, a resume, a message to an ended conversation, a scheduled run's carry-on: CarriedOn),
-	// not one the router opened itself (a child agent, a scheduled task's first run, a channel's
-	// session). Only such a session of an end user's device is checked against its permissions
-	// (Manager.Create; a scheduled run's carry-on is server-side, so it is not): the others take
-	// their features from the app's agent config, and no device waits on their answer.
+	// OpenedByRequest is true for a session that a request opened or carried on. Only these
+	// sessions of an end-user device are checked. The router's own sessions take their features
+	// from the agent config.
 	OpenedByRequest bool
-	// DeviceOpened is whether the session was first opened as an end user's kind (DeviceKind),
-	// whoever opened it. Create sets it for a session that carries nothing on; a carry-on keeps
-	// it, or reads it off the row's caller_kind, so it never names who carried it on last.
+	// DeviceOpened is true when the session was first opened by an end-user kind. A carry-on keeps
+	// the value.
 	DeviceOpened bool
-	// Inherited are the permissions the session it carries on already used (Features.Uses), which the
-	// check does not ask for again (CarriedOn). Create clears it once checked.
+	// Inherited holds the permissions that the carried-on session already used. Create clears it
+	// after the check.
 	Inherited []permission.Name
 	// inheritedTools are the tools the carried-on session ran with, when the carry-on's caller is
 	// of the kind that declared them (CarriedOn), so session.tools is inherited only while they
@@ -1013,8 +1009,8 @@ func (s Spec) duplex() agent.DuplexOptions {
 	}
 }
 
-// features are what the session has that a permission guards. Search is on also on a spec not
-// yet normalized (CarriedOn), where an empty SearchTarget is the default search.
+// features lists what the session has that a permission guards. Search also counts on a spec that
+// is not normalized yet.
 func (s Spec) features() permission.Features {
 	return permission.Features{
 		Voice:      !s.Text,
@@ -1041,12 +1037,11 @@ func (s *Spec) drop(names []permission.Name) {
 	}
 }
 
-// CarriedOn readies an ended session's spec to be carried on by caller, of kind. A session a
-// device opened is checked in full; one the app's backend opened only for what the carry-on adds,
-// since the backend chose its own features. A scheduled task's run carries on as its server-side
-// caller, which is not checked at all.
+// CarriedOn readies an ended session's spec for a carry-on by caller. A session that a device
+// opened is checked in full. A session that the backend opened is checked only for what the
+// carry-on adds. A scheduled task run carries on as a server-side caller, which is not checked.
 func (s *Spec) CarriedOn(caller routing.Caller, kind auth.Kind) {
-	// Remove this if to check every carry-on in full.
+	// Delete this if to check every carry-on in full.
 	if !s.DeviceOpened {
 		s.Inherited = s.features().Uses()
 		if s.CallerKind == kind {

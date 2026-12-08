@@ -9,14 +9,14 @@ import (
 // Features are what a session has that a permission guards.
 type Features struct {
 	Voice, Video, Incognito, Navigate, Memory, Tools, Connectors bool
-	// Search and Scheduling the agent config turns on by itself, so a caller without their
-	// permission gets a session without them rather than a refusal. To refuse one instead, move
-	// it to required.
+	// Search and Scheduling are turned on by the agent config, so a caller without their
+	// permission gets a session without them and is not refused. To refuse instead, move them to
+	// required.
 	Search, Scheduling bool
 }
 
-// required are the permissions of the features a caller without them is refused, each listed by
-// hand.
+// required lists the permissions of the features that a caller must have, or the session is
+// refused.
 func (f Features) required() []Name {
 	var need []Name
 	for _, feature := range []struct {
@@ -38,7 +38,8 @@ func (f Features) required() []Name {
 	return need
 }
 
-// optional are the permissions of the features a caller without them gets the session without.
+// optional lists the permissions of the features that the session goes without when the caller
+// lacks the permission.
 func (f Features) optional() []Name {
 	var used []Name
 	if f.Search {
@@ -50,7 +51,7 @@ func (f Features) optional() []Name {
 	return used
 }
 
-// Uses are the permissions the features need, those refused and those taken out.
+// Uses lists the permissions of both kinds.
 func (f Features) Uses() []Name {
 	return slices.Concat(f.required(), f.optional())
 }
@@ -59,14 +60,14 @@ func (f Features) Uses() []Name {
 type SessionResult struct {
 	// Missing are the permissions the session needs that the caller does not have.
 	Missing []Name
-	// Dropped are the features, by permission, the session goes without, sorted.
+	// Dropped lists the permissions whose features the session goes without, sorted.
 	Dropped []Name
-	// Shadow says shadow admitted, whole, a session enforce would have refused or taken
-	// features out of.
+	// Shadow is true when shadow mode let a session through that enforce would have refused or
+	// stripped of features.
 	Shadow bool
 }
 
-// Drop are the features, by permission, to take out of the session.
+// Drop lists the permissions whose features to remove from the session.
 func (r SessionResult) Drop() []Name {
 	if r.Shadow {
 		return nil
@@ -82,8 +83,8 @@ func (r SessionResult) Err() error {
 	return &DeniedError{Missing: r.Missing}
 }
 
-// decideSession decides what a device with set may have of a session with features. inherited are
-// the permissions the session it carries on already used, which are not asked for again.
+// decideSession decides what a device with set may have of a session with features. inherited
+// holds the permissions that the session it carries on already used. They are not checked again.
 func decideSession(mode config.PermissionsMode, set Set, features Features, inherited []Name) SessionResult {
 	if mode == config.PermissionsOff {
 		return SessionResult{}
@@ -108,11 +109,12 @@ func decideSession(mode config.PermissionsMode, set Set, features Features, inhe
 
 // OperationResult is what check 1 decided for an operation an end user's device called.
 type OperationResult struct {
-	// Listed says Operations names the operation. One it does not is refused to every device.
+	// Listed is true when Operations has the operation. A device is always refused an operation
+	// that is not listed.
 	Listed bool
 	// Missing are the permissions the operation needs that the caller does not have.
 	Missing []Name
-	// Refuse says enforce refuses the operation.
+	// Refuse is true when enforce mode refuses the operation.
 	Refuse bool
 	// Shadow says shadow admitted an operation enforce would have refused.
 	Shadow bool

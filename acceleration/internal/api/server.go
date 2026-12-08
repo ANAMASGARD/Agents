@@ -1363,8 +1363,8 @@ func (s *Server) refuseClientSide(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// refuseWithoutPermission answers an end user's device that lacks a permission operation needs,
-// and reports whether it did. In shadow it only logs and counts what it would refuse.
+// refuseWithoutPermission refuses a device that lacks a permission the operation needs and returns
+// true. In shadow mode it only logs and counts the refusal.
 func (s *Server) refuseWithoutPermission(w http.ResponseWriter, r *http.Request, operation string) bool {
 	ctx := r.Context()
 	customer, known := CustomerFrom(ctx)
@@ -1384,10 +1384,10 @@ func (s *Server) refuseWithoutPermission(w http.ResponseWriter, r *http.Request,
 	return true
 }
 
-// errNoPermissionsListed refuses every device an operation permission.Operations does not name.
+// errNoPermissionsListed is the refusal for an operation that permission.Operations does not list.
 var errNoPermissionsListed = APIError{
 	Type: ErrorTypePermission, Code: codePermissionDenied,
-	Message: "the operation does not list permissions for a device",
+	Message: "this operation is not open to end-user devices. Call it from your server.",
 }
 
 var errServerSideOnly = APIError{

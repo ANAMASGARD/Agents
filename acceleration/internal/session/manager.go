@@ -485,8 +485,8 @@ func (m *Manager) Create(ctx context.Context, spec Spec) (_ *Session, failure er
 	}
 	spec.Attribution.UsageCategories = categories
 	spec.Attribution.SessionID = spec.ID
-	// Checked here, on the merged spec, so a feature the agent config or a parent session turns on
-	// counts as much as one the device asked for.
+	// We check the merged spec, so a feature that the agent config or a parent session turns on
+	// counts like one that the device asked for.
 	if spec.Reopened.IsZero() {
 		spec.DeviceOpened = DeviceKind(spec.CallerKind)
 	}
@@ -3069,13 +3069,11 @@ func threadShaped(folded string) bool {
 	return err == nil && len(rest) == 36
 }
 
-// checkPermissions takes out of spec the features its caller has no permission for that it goes
-// without, and refuses the ones it needs (permission.Checker.Session). Only a session a device's
-// request opened is checked. In shadow it takes out and refuses nothing, and logs what enforce
-// would have.
+// checkPermissions removes the features that the caller may not have and refuses the session when a
+// needed permission is missing. In shadow mode it only logs.
 func (m *Manager) checkPermissions(ctx context.Context, spec *Spec) error {
-	// What the carried-on session already used is not asked for again, only what this adds. It is
-	// not kept, so a fork of this session is checked in full.
+	// The permissions that the carried-on session already used are not checked again. They are not
+	// stored, so a fork of this session is checked in full.
 	inherited := spec.inherited()
 	spec.Inherited, spec.inheritedTools = nil, nil
 	if !spec.OpenedByRequest || !endUserKind(*spec) {
@@ -3087,16 +3085,14 @@ func (m *Manager) checkPermissions(ctx context.Context, spec *Spec) error {
 	return stack.Wrap(result.Err())
 }
 
-// endUserKind reports whether spec's caller is an end user's device, rather than the customer's
-// backend or the router acting server-side for a user (a scheduled task's run).
+// endUserKind reports whether the caller is an end user's device and not the customer's backend or
+// a scheduled task run.
 func endUserKind(spec Spec) bool {
 	return !spec.Caller.ServerSide && DeviceKind(spec.CallerKind)
 }
 
-// DeviceKind reports whether kind is an end user's. Who opened a session (Spec.DeviceOpened) is
-// decided by its kind alone, the one thing its row keeps, so a carry-on in this process and one
-// from the row after a restart agree. A session the router opened for a guest (a scheduled run)
-// counts as a device's: a column on the row saying who opened it would let such a one skip.
+// DeviceKind reports whether kind belongs to an end user. Spec.DeviceOpened uses it, since the row
+// keeps only the kind, so a carry-on and a restart give the same answer.
 func DeviceKind(kind auth.Kind) bool {
 	return kind == auth.KindAuthenticated || kind == auth.KindGuest || kind == auth.KindAnonymous
 }

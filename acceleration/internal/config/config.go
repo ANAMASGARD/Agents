@@ -215,15 +215,15 @@ type Knowledge struct {
 // router enforces.
 type LimitsMode string
 
-// PermissionsMode is how much of an end user's permissions the router enforces.
+// PermissionsMode says whether the router refuses end-user devices that lack a permission.
 type PermissionsMode string
 
 const (
-	// PermissionsEnforce refuses what an end user's permissions refuse.
+	// PermissionsEnforce refuses them.
 	PermissionsEnforce PermissionsMode = "enforce"
-	// PermissionsShadow works every refusal out, logs it as would refuse, and admits the request.
+	// PermissionsShadow only logs `would refuse` and lets the request through.
 	PermissionsShadow PermissionsMode = "shadow"
-	// PermissionsOff refuses an end-user device nothing.
+	// PermissionsOff does not check.
 	PermissionsOff PermissionsMode = "off"
 )
 
@@ -305,7 +305,7 @@ type AsyncScheduler struct {
 	Enabled bool `koanf:"enabled"`
 }
 
-// Permissions is what the router does about what an end user may do.
+// Permissions holds the settings for end-user permissions.
 type Permissions struct {
 	// Mode is enforce, shadow or off. Empty is shadow.
 	Mode PermissionsMode `koanf:"mode"`

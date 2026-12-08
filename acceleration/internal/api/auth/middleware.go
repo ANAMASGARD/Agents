@@ -138,8 +138,8 @@ func (m ServerOnly) Handle(next http.Handler) http.Handler {
 	})
 }
 
-// Permitted refuses an end-user device without the permissions of Operation, for a route served
-// by hand: on a socket the refusal comes before the upgrade.
+// Permitted refuses an end-user device that lacks the permissions of Operation, for a route served
+// by hand. On a socket it refuses before the upgrade.
 type Permitted struct {
 	Auth      *AppAuth
 	Operation string

@@ -701,9 +701,8 @@ func (s *Server) carryOn(ctx context.Context, id string, refuse func(error) erro
 	}
 	spec.Greeting = ""
 	spec.CarriedOn(CallerFrom(ctx), KindFrom(ctx))
-	// Its spec has the tools and timeout of whoever carried it on last. Another kind of caller
-	// takes the ones its row keeps for that kind, after what the session used was taken
-	// (CarriedOn), so those are the session's own.
+	// The spec keeps the tools and timeout of the last caller who carried the session on. A caller
+	// of another kind gets the ones the row keeps for that kind.
 	if otherKind {
 		if failure := s.toolsFromRow(ctx, &spec); failure != nil {
 			return nil, nil, failure
@@ -854,7 +853,7 @@ func (s *Server) reopenedFromRow(ctx context.Context, id string) (session.Spec, 
 	spec.ID = row.ID
 	spec.Reopened = row.CreatedAt
 	spec.CustomerID = row.CustomerID
-	// The row keeps the kind it was opened with, which a reopen does not change.
+	// The row keeps the kind that opened the session, and a reopen does not change it.
 	spec.DeviceOpened = session.DeviceKind(auth.Kind(row.CallerKind))
 	spec.Text = true
 	spec.PersistConversation = true

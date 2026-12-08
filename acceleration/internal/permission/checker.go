@@ -15,13 +15,13 @@ import (
 type Checker struct {
 	mode   config.PermissionsMode
 	logger *slog.Logger
-	// logs throttles the shadow lines to once a minute per app, and per operation for check 1:
-	// every guest of an app would say so.
+	// logs limits the shadow log lines to one a minute per app, and per operation for check 1,
+	// since every guest of an app would log the same line.
 	logs quota.Throttle
 }
 
-// New returns the router's Checker, and warns when end-user devices are refused nothing, or only
-// logged.
+// New returns the router's Checker. It logs a warning when mode is shadow or off, since end-user
+// devices are then not refused.
 func New(mode config.PermissionsMode, logger *slog.Logger) *Checker {
 	switch mode {
 	case config.PermissionsOff:
@@ -48,8 +48,8 @@ func (c *Checker) Operation(ctx context.Context, set Set, operation, appID strin
 }
 
 // Session decides what a device of appID with set may have of session sessionID with features.
-// inherited are the permissions the session it carries on already used, which are not asked for
-// again.
+// inherited holds the permissions that the session it carries on already used. They are not
+// checked again.
 func (c *Checker) Session(ctx context.Context, set Set, f Features, inherited []Name, appID, sessionID string) SessionResult {
 	result := decideSession(c.mode, set, f, inherited)
 	if !result.Shadow {
