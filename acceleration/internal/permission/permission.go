@@ -159,3 +159,11 @@ var Operations = map[string][]Name{
 	"getPrices":                      {},
 	"search":                         {SearchRun},
 }
+
+// ReplaceResponse is createResponse with replaces, which regenerates or edits an earlier response.
+// Only the body tells it apart, so its handler asks for it.
+const ReplaceResponse = "createResponse.replaces"
+
+// Variants lists the permissions of an operation that only its body tells apart, beside those of
+// the operation itself. A regenerate or an edit rewrites the conversation, as activateResponse does.
+var Variants = map[string][]Name{ReplaceResponse: {TurnRewrite}}

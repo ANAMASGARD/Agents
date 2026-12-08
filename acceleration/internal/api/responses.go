@@ -13,6 +13,7 @@ import (
 	apirouting "github.com/GetStream/Vision-Agents/acceleration/internal/api/routing"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/conversation"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/options"
+	"github.com/GetStream/Vision-Agents/acceleration/internal/permission"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/sandbox"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/session"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/store"
@@ -103,6 +104,9 @@ func (s *Server) createResponse(ctx context.Context, request *createResponseRequ
 	leaveUncosted(ctx)
 	files := value(request.Body.Files)
 	if request.Body.Replaces != nil {
+		if refusal, refused := s.requestRefusal(ctx, permission.ReplaceResponse); refused {
+			return nil, refusal
+		}
 		return s.branchResponse(ctx, request.Id, request.Body)
 	}
 	found, sent, failure := s.sessionToAnswer(ctx, request.Id)

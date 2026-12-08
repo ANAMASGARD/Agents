@@ -88,6 +88,11 @@ func (s *PermissionSuite) TestEveryOperationNeedsOnlyKnownPermissions() {
 		}
 	}
 	require.Len(s.T(), Operations, 32)
+	for id, need := range Variants {
+		for _, name := range need {
+			s.True(s.contains(All, name), "%s needs unknown %s", id, name)
+		}
+	}
 }
 
 func (s *PermissionSuite) contains(names []Name, name Name) bool {

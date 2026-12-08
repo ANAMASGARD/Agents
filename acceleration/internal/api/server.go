@@ -1366,16 +1366,21 @@ func (s *Server) refuseClientSide(w http.ResponseWriter, r *http.Request) bool {
 // refuseWithoutPermission refuses a device that lacks a permission the operation needs and returns
 // true. In shadow mode it only logs and counts the refusal.
 func (s *Server) refuseWithoutPermission(w http.ResponseWriter, r *http.Request, operation string) bool {
-	ctx := r.Context()
-	customer, known := CustomerFrom(ctx)
-	if !known || ServerSideFrom(ctx) {
-		return false
-	}
-	refusal, refused := s.permissionRefusal(ctx, permission.For(KindFrom(ctx), CallerFrom(ctx)), operation, customer)
+	refusal, refused := s.requestRefusal(r.Context(), operation)
 	if refused {
 		writeError(w, refusal)
 	}
 	return refused
+}
+
+// requestRefusal is permissionRefusal for the device that sent the request of ctx. A backend is
+// refused nothing.
+func (s *Server) requestRefusal(ctx context.Context, operation string) (APIError, bool) {
+	customer, known := CustomerFrom(ctx)
+	if !known || ServerSideFrom(ctx) {
+		return APIError{}, false
+	}
+	return s.permissionRefusal(ctx, permission.For(KindFrom(ctx), CallerFrom(ctx)), operation, customer)
 }
 
 // permissionRefusal is the refusal of a device of appID with set that lacks a permission

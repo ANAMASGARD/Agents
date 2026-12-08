@@ -109,7 +109,7 @@ func decideSession(mode config.PermissionsMode, set Set, features Features, inhe
 
 // OperationResult is what check 1 decided for an operation an end user's device called.
 type OperationResult struct {
-	// Listed is true when Operations has the operation. A device is always refused an operation
+	// Listed is true when Operations or Variants has the operation. A device is always refused an operation
 	// that is not listed.
 	Listed bool
 	// Missing are the permissions the operation needs that the caller does not have.
@@ -126,6 +126,9 @@ func decideOperation(mode config.PermissionsMode, set Set, operation string) Ope
 		return OperationResult{}
 	}
 	need, listed := Operations[operation]
+	if !listed {
+		need, listed = Variants[operation]
+	}
 	result := OperationResult{Listed: listed}
 	if listed {
 		result.Missing = set.Missing(need)

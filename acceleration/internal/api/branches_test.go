@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/GetStream/Vision-Agents/acceleration/internal/conversation/chattest"
+	"github.com/GetStream/Vision-Agents/acceleration/internal/errcode"
 )
 
 // ResponseBranchesSuite covers regenerating and editing an earlier response of a conversation
@@ -64,6 +65,23 @@ func (s *ResponseBranchesSuite) TestADeviceEditsAQuestionAndTheQuestionIsHiddenW
 	shown := s.visible(opened)
 	s.Equal([]string{"user", "assistant", "user", "assistant"}, roles(shown))
 	s.Equal("And on Sunday?", shown[2].text)
+}
+
+// A regenerate or an edit rewrites the conversation, as activateResponse does, so it needs
+// turn.rewrite, which a guest has not. createResponse alone needs only turn.create, which it has.
+func (s *ResponseBranchesSuite) TestAGuestIsRefusedARegenerateAndAnEdit() {
+	opened := s.opens(s.guestClient)
+	second := s.asks(s.guestClient, opened, "Is it raining?")
+
+	for _, text := range []string{"", "And on Sunday?"} {
+		request := s.utils.uuid()
+		status, code, message := s.refusedWith(s.guestClient, http.MethodPost, responsesPath(opened),
+			CreateResponseRequest{RequestId: &request, Replaces: &second, Text: text})
+
+		s.Equal(http.StatusForbidden, status, "text %q", text)
+		s.Equal(errcode.PermissionDenied, code)
+		s.Contains(message, `"turn.rewrite"`)
+	}
 }
 
 func (s *ResponseBranchesSuite) TestARegenerateSentAgainIsAnsweredOnceWithoutAnID() {
