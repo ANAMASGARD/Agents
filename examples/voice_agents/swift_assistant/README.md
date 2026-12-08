@@ -137,8 +137,8 @@ a change), and `go run ./configure` again, which binds both:
   router uploads them to the conversation's channel and writes them on the person's message,
   where the chat shows them; the model sees them with that question's reply.
 - **Voice mode** starts voice on the open conversation, so the agent joins its call with the
-  chat so far, and everything said on the call lands back in the chat. The chat's socket stays
-  open and runs the tools; the call is followed by a second session with none.
+  chat so far, and everything said on the call lands back in the chat. The call is followed on
+  the chat's session too, whose socket runs the tools.
 - **The camera** button in voice mode shows Juno what the phone is pointing at, with a preview
   of it. Ask "what's this?" and the agent's `vision` skill asks for what the camera showed at
   that moment (`get_video_frames`), which the call's session answers with the last few frames.
@@ -178,14 +178,12 @@ described once in `app/SwiftAssistant/UIComponents.json`, and both formats place
 load what they show on the phone: the photos from Wikipedia and the calendar from EventKit, which
 the agent never sees. The agent learns them with the format, from `a2ui/instructions.md` or
 `openui/instructions.md`, which the backend stores as the agent's UI instructions, and which are generated
-from the same file with the renderers' own code, from a clone of `stream-chat-swift` beside this
-repository on the branch the app takes:
+from the same file with the renderers' own code, `StreamAgentsA2UI` and `StreamAgentsOpenUI` in
+`sdks/swift/ui`:
 
 ```bash
 prompts/generate.sh
 ```
-
-Pass the path of a `stream-chat-swift` checkout when it is elsewhere.
 
 Each `prompt.json` picks the components the agent may use and says when to write UI, and its
 example has to render, or nothing is written. Choose the format again in the settings after
@@ -223,7 +221,7 @@ also the app's own views (`TripComponents.swift`). Tapping a free table asks to 
 - **The UI shows on a call too.** In voice mode the agent says a sentence or two and writes the
   same UI, which the router keeps out of what is spoken. Voice mode shows the newest of it under
   the glow, from the call's session, and tapping it asks the agent as in the chat.
-- **Settings › Brand** chooses the accent and corners the UI wears: Stream Default, Ember
+- **Settings › Brand** chooses the accent and corners of the UI: Stream Default, Ember
   Hospitality or Nordic Mobility (`Brand.swift`). The open conversation shows it at once: its
   renderers are made again with the brand's OpenUI and A2UI themes, and the app's components
   read it from the environment. The agent writes the same UI whichever is chosen.
