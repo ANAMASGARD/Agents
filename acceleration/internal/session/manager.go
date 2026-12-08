@@ -3076,8 +3076,8 @@ func threadShaped(folded string) bool {
 func (m *Manager) checkPermissions(ctx context.Context, spec *Spec) error {
 	// What the carried-on session already used is not asked for again, only what this adds. It is
 	// not kept, so a fork of this session is checked in full.
-	inherited := spec.Inherited
-	spec.Inherited = nil
+	inherited := spec.inherited()
+	spec.Inherited, spec.inheritedTools = nil, nil
 	if !spec.OpenedByRequest || !endUserKind(*spec) {
 		return nil
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -154,6 +155,10 @@ type Spec struct {
 	// Inherited are the permissions the session it carries on already used (Features.Uses), which the
 	// check does not ask for again (CarriedOn). Create clears it once checked.
 	Inherited []permission.Name
+	// inheritedTools are the tools the carried-on session ran with, when the carry-on's caller is
+	// of the kind that declared them (CarriedOn), so session.tools is inherited only while they
+	// stay (inherited).
+	inheritedTools []harness.Tool
 	// Attribution is who every row the session writes is billed to and asked for by: the key
 	// it was opened with, its user and its usage categories, kept for its whole life, and its
 	// own id. Create takes it from the context it is given when the spec names no key, which
@@ -1044,6 +1049,22 @@ func (s *Spec) CarriedOn(caller routing.Caller, kind auth.Kind) {
 	// Remove this if to check every carry-on in full.
 	if !s.DeviceOpened {
 		s.Inherited = s.features().Uses()
+		if s.CallerKind == kind {
+			s.inheritedTools = s.Tools
+		}
 	}
 	s.Caller, s.CallerKind, s.OpenedByRequest = caller, kind, true
+}
+
+// inherited are the Inherited permissions whose feature the carry-on left as it was. session.tools
+// is inherited by name, but a resume replaces the tools (or another kind of caller takes them
+// over, answering them in place of who declared them), and then the model reads what this caller
+// wrote: those are checked as tools it adds. Tools are the one inherited feature a carry-on changes.
+func (s Spec) inherited() []permission.Name {
+	if reflect.DeepEqual(s.Tools, s.inheritedTools) {
+		return s.Inherited
+	}
+	return slices.DeleteFunc(slices.Clone(s.Inherited), func(name permission.Name) bool {
+		return name == permission.SessionTools
+	})
 }

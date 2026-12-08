@@ -206,6 +206,42 @@ func (s *PermissionsSuite) TestAGuestCarryingOnABackendOpenedSessionIsCheckedFor
 	s.Contains(message, `"session.tools"`)
 }
 
+// A backend's session with its own tools has used session.tools, but a guest resuming it with
+// other tools writes what the model reads: skipped by name, they would never be checked.
+func (s *PermissionsSuite) TestAGuestReplacingTheToolsOfABackendOpenedSessionIsChecked() {
+	opened := s.backendSessionWithATool(s.data.createGuest())
+	executor := SessionToolExecutorClient
+
+	status, code, message := s.refusedWith(opened.guest, http.MethodPost, "/v1/agents/sessions/"+opened.id+"/resume",
+		ResumeSessionRequest{Tools: &[]SessionTool{{Name: "lookup", Description: "looks it up", Executor: &executor}}})
+
+	s.Equal(http.StatusForbidden, status)
+	s.Equal(errcode.PermissionDenied, code)
+	s.Contains(message, `"session.tools"`)
+}
+
+// The backend's tools sent back by the guest are the guest's to answer, no longer the backend's:
+// a check by content alone would let the guest answer them.
+func (s *PermissionsSuite) TestAGuestDeclaringTheToolsOfABackendOpenedSessionIsChecked() {
+	opened := s.backendSessionWithATool(s.data.createGuest())
+
+	status, code, message := s.refusedWith(opened.guest, http.MethodPost, "/v1/agents/sessions/"+opened.id+"/resume",
+		ResumeSessionRequest{Tools: &[]SessionTool{backendTool}})
+
+	s.Equal(http.StatusForbidden, status)
+	s.Equal(errcode.PermissionDenied, code)
+	s.Contains(message, `"session.tools"`)
+}
+
+// The control: a guest resuming the backend's session without tools adds none, so it is let in.
+func (s *PermissionsSuite) TestAGuestResumingABackendOpenedSessionWithoutToolsIsLetIn() {
+	opened := s.backendSessionWithATool(s.data.createGuest())
+
+	status, payload := opened.guest.call(http.MethodPost, "/v1/agents/sessions/"+opened.id+"/resume", ResumeSessionRequest{})
+
+	s.Require().Equal(http.StatusOK, status, string(payload))
+}
+
 // Starting voice on a backend's session carried on is refused too. The operation check refuses it
 // before the session is reopened: startSessionVoice needs session.voice.
 func (s *PermissionsSuite) TestAGuestStartingVoiceOnABackendOpenedSessionIsRefused() {
@@ -369,6 +405,23 @@ func (s *RouterSuite) schedulingConfig() string {
 		Name: "agent-" + s.utils.uuid(), Scheduling: &AgentScheduling{Enabled: pointerTo(true)},
 	}, &created))
 	return created.Id
+}
+
+// backendTool is a tool a backend declares on a session it opens.
+var backendTool = SessionTool{Name: "refund", Description: "refunds an order"}
+
+// backendOpened is a session a backend opened for guest.
+type backendOpened struct {
+	id    string
+	guest *testClient
+}
+
+// backendSessionWithATool is a session the backend opened for guest with backendTool, ended here.
+func (s *RouterSuite) backendSessionWithATool(guest *testClient) backendOpened {
+	acting := s.serverClient.actingFor(guest)
+	opened := acting.createSession(CreateSessionRequest{Tools: &[]SessionTool{backendTool}})
+	s.endHere(opened.Id)
+	return backendOpened{id: opened.Id, guest: guest}
 }
 
 // heldSession is the session the suite's router holds under id.
