@@ -24,6 +24,7 @@ import (
 	"github.com/GetStream/Vision-Agents/acceleration/internal/harness"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/llm"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/options"
+	"github.com/GetStream/Vision-Agents/acceleration/internal/permission"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/policy"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/routing"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/sandbox"
@@ -591,6 +592,14 @@ func (s *Server) applyCommand(ctx context.Context, found *session.Session, seat 
 	case "tool_approval":
 		if command.Allowed == nil {
 			found.Report(invalidRequest("tool_approval needs allowed"), "tool")
+			return true
+		}
+		// The frame answers what answerConversationToolApproval answers, and the socket was let
+		// in with session.read alone. Its owner says the kind and its sender says a guest, on a
+		// relayed socket too, whose request is on the other node.
+		set := permission.For(owner.Kind, sender)
+		if refusal, refused := s.permissionRefusal(ctx, set, "answerConversationToolApproval", owner.CustomerID); refused {
+			found.Report(refusal, "tool")
 			return true
 		}
 		// A connector call the router holds for the person's approval is sent only once they

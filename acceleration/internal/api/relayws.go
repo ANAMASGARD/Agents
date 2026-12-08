@@ -106,6 +106,8 @@ type proxyWatcher struct {
 	// with the tools it said it runs.
 	owner session.Owner
 	seat  session.Seat
+	// guest is whether that caller is a guest, for the permissions its commands are checked with.
+	guest bool
 	// commands are what that caller sent, carried out one at a time by a goroutine of
 	// this watcher's own. They cannot be run where they arrive: every node's requests
 	// come in on one subscription, and answering a question through the model takes as
@@ -187,6 +189,7 @@ func (s *Server) watchRemoteSession(w http.ResponseWriter, r *http.Request, id s
 			CustomerID: owner.CustomerID,
 			UserID:     owner.UserID,
 			Kind:       string(owner.Kind),
+			Guest:      CallerFrom(r.Context()).Guest,
 		},
 		ReplayPendingTools: seat.ReplayPendingVoiceTools,
 		Tools:              seat.Tools,
@@ -475,6 +478,7 @@ func (s *Server) holdProxyFor(ctx context.Context, state *relayed, request relay
 		detach:   detach,
 		owner:    owner,
 		seat:     seat,
+		guest:    request.Owner.Guest,
 		commands: make(chan json.RawMessage, remoteCommands),
 		seen:     time.Now(),
 		key:      key,
@@ -569,7 +573,7 @@ func (s *Server) runRelayedCommands(ctx context.Context, found *session.Session,
 		}
 		// The other node holds the socket's address, so only its user is counted here.
 		sender := routing.Caller{UserID: proxy.owner.UserID, ServerSide: proxy.owner.Kind == auth.KindServer,
-			Verified: proxy.owner.UserID != "" && proxy.owner.Kind.Verified()}
+			Verified: proxy.owner.UserID != "" && proxy.owner.Kind.Verified(), Guest: proxy.guest}
 		if command.Type == "close" {
 			if s.closesSession(found, proxy.seat.Owner) {
 				proxy.closing.Store(true)

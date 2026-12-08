@@ -19,6 +19,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/GetStream/Vision-Agents/acceleration/internal/auth"
+	"github.com/GetStream/Vision-Agents/acceleration/internal/errcode"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/relay"
 )
 
@@ -91,6 +92,21 @@ func (s *RelayedSessionSuite) TestADeviceOnTheOtherNodeCannotMakeTheAgentSpeak()
 	refused := s.await(watching, "error")
 	s.Equal("command", refused["context"])
 	s.Contains(refused["error"], "server-side only")
+}
+
+// A guest the router minted holds a token of kind authenticated: the node running the session
+// reads it as a guest only when the relay says so, or it lets it answer approvals.
+func (s *RelayedSessionSuite) TestAMintedGuestOnTheOtherNodeIsRefusedAToolApproval() {
+	var minted GuestUser
+	s.Require().Equal(http.StatusCreated, s.anonymousClient.do(http.MethodPost, "/v1/agents/guests", nil, &minted))
+	guest := s.signedIn(auth.KindAuthenticated, minted.Id, user)
+	watching := guest.on(s.other).opens("/v1/agents/sessions/" + guest.createSession(CreateSessionRequest{}).Id + "/events")
+
+	s.Require().NoError(watching.WriteJSON(map[string]any{"type": "tool_approval", "tool_call_id": "call-1", "allowed": true}))
+
+	refused := s.await(watching, "error")
+	s.Equal(errcode.PermissionDenied, refused["code"])
+	s.Contains(refused["error"], `"tool.approve"`)
 }
 
 func (s *RelayedSessionSuite) TestAVerbatimUpdateFromADeviceOnTheOtherNodeIsTakenAsNotVerbatim() {

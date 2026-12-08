@@ -66,6 +66,9 @@ type Owner struct {
 	CustomerID string `json:"customer_id"`
 	UserID     string `json:"user_id"`
 	Kind       string `json:"kind"`
+	// Guest is routing.Caller.Guest of the socket's caller, which the kind alone does not say
+	// for a guest the router minted.
+	Guest bool `json:"guest,omitempty"`
 }
 
 // Key is what a node's filter holds. It is the session's owner rather than the watcher's

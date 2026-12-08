@@ -120,6 +120,28 @@ func (s *PermissionsSuite) TestAGuestIsRefusedTheVoiceSocketBeforeTheUpgrade() {
 	s.Contains(answered.Error.Message, `"session.voice"`)
 }
 
+// The events socket is opened with session.read alone, and its tool_approval frame answers the
+// same connector approvals as answerConversationToolApproval: checked only at the upgrade, a guest
+// would answer them over the socket.
+func (s *PermissionsSuite) TestAGuestIsRefusedAToolApprovalOnTheEventsSocket() {
+	events := s.guestClient.opens("/v1/agents/sessions/" + s.guestClient.createSession(CreateSessionRequest{}).Id + "/events")
+
+	s.Require().NoError(events.WriteJSON(map[string]any{"type": "tool_approval", "tool_call_id": "call-1", "allowed": true}))
+
+	refused := s.await(events, "error")
+	s.Equal(errcode.PermissionDenied, refused["code"])
+	s.Contains(refused["error"], `"tool.approve"`)
+}
+
+// The control: a check that refused every frame would refuse the signed-in user's answer too.
+func (s *PermissionsSuite) TestASignedInUsersToolApprovalOnTheEventsSocketIsAnswered() {
+	events := s.client.opens("/v1/agents/sessions/" + s.client.createSession(CreateSessionRequest{}).Id + "/events")
+
+	s.Require().NoError(events.WriteJSON(map[string]any{"type": "tool_approval", "tool_call_id": "call-1", "allowed": true}))
+
+	s.Equal("call-1", s.await(events, "tool_approval_ignored")["tool_call_id"])
+}
+
 // A guest has no session.voice: without the session check it would open a voice session, whose
 // speech the app pays for by the minute. A text session it may still open.
 func (s *PermissionsSuite) TestAGuestIsRefusedVoiceAndKeepsText() {
@@ -344,6 +366,19 @@ func (s *ShadowPermissionsSuite) TestAGuestIsRefusedInShadowOnlyInTheLog() {
 
 	s.NotEqual(http.StatusForbidden, s.guestClient.do(http.MethodPost, "/v1/search", SearchRequest{Query: "anything"}, nil))
 
+	s.Equal(1.0, testutil.ToFloat64(counted)-before)
+}
+
+// In shadow the guest's tool_approval frame is answered as before, and counted as the refusal
+// enforce would make.
+func (s *ShadowPermissionsSuite) TestAGuestsToolApprovalOnTheEventsSocketIsOnlyCounted() {
+	counted := permission.WouldRefuse.WithLabelValues("operation", string(auth.KindGuest), "answerConversationToolApproval")
+	before := testutil.ToFloat64(counted)
+	events := s.guestClient.opens("/v1/agents/sessions/" + s.guestClient.createSession(CreateSessionRequest{}).Id + "/events")
+
+	s.Require().NoError(events.WriteJSON(map[string]any{"type": "tool_approval", "tool_call_id": "call-1", "allowed": true}))
+
+	s.Equal("call-1", s.await(events, "tool_approval_ignored")["tool_call_id"])
 	s.Equal(1.0, testutil.ToFloat64(counted)-before)
 }
 

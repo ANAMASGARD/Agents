@@ -1371,17 +1371,24 @@ func (s *Server) refuseWithoutPermission(w http.ResponseWriter, r *http.Request,
 	if !known || ServerSideFrom(ctx) {
 		return false
 	}
-	set := permission.For(KindFrom(ctx), CallerFrom(ctx))
-	check := s.permissions.Operation(ctx, set, operation, customer)
+	refusal, refused := s.permissionRefusal(ctx, permission.For(KindFrom(ctx), CallerFrom(ctx)), operation, customer)
+	if refused {
+		writeError(w, refusal)
+	}
+	return refused
+}
+
+// permissionRefusal is the refusal of a device of appID with set that lacks a permission
+// operation needs. In shadow mode it only logs and counts the refusal, and refuses nothing.
+func (s *Server) permissionRefusal(ctx context.Context, set permission.Set, operation, appID string) (APIError, bool) {
+	check := s.permissions.Operation(ctx, set, operation, appID)
 	if !check.Refuse {
-		return false
+		return APIError{}, false
 	}
-	refusal := errNoPermissionsListed
-	if check.Listed {
-		refusal = permissionDenied((&permission.DeniedError{Missing: check.Missing}).Error())
+	if !check.Listed {
+		return errNoPermissionsListed, true
 	}
-	writeError(w, refusal)
-	return true
+	return permissionDenied((&permission.DeniedError{Missing: check.Missing}).Error()), true
 }
 
 // errNoPermissionsListed is the refusal for an operation that permission.Operations does not list.
