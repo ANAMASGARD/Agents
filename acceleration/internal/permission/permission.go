@@ -129,7 +129,7 @@ var Operations = map[string][]Name{
 	"createSession":                  {SessionCreate},
 	"openSocketSession":              {SessionCreate, SessionVoice},
 	"forkSession":                    {SessionCreate, SessionRead},
-	"resumeSession":                  {SessionCreate, SessionRead},
+	"resumeSession":                  {SessionRead, TurnCreate},
 	"getSession":                     {SessionRead},
 	"watchSession":                   {SessionRead},
 	"querySessions":                  {SessionList},
