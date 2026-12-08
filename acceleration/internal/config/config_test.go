@@ -949,6 +949,27 @@ func (s *ConfigSuite) TestNoUsageServiceIsTheDefault() {
 	s.Empty(config.Usage.URL)
 }
 
+func (s *ConfigSuite) TestPermissionsModeMustBeKnown() {
+	config, _, err := Load("")
+	s.Require().NoError(err)
+	s.Equal(PermissionsShadow, config.Permissions.Mode, "a deployment that says nothing runs in shadow")
+
+	for _, mode := range []PermissionsMode{PermissionsEnforce, PermissionsShadow, PermissionsOff} {
+		s.T().Setenv("ROUTER_PERMISSIONS_MODE", string(mode))
+		config, _, err := Load("")
+		s.Require().NoError(err, mode)
+		s.Equal(mode, config.Permissions.Mode)
+		s.Equal(string(mode), os.Getenv("ROUTER_PERMISSIONS_MODE"), "exported")
+	}
+
+	for _, mode := range []string{"Enforce", "strict", "true"} {
+		s.T().Setenv("ROUTER_PERMISSIONS_MODE", mode)
+		_, _, err := Load("")
+		s.Require().ErrorContains(err, "permissions.mode (ROUTER_PERMISSIONS_MODE)", mode)
+		s.ErrorContains(err, "enforce, shadow or off")
+	}
+}
+
 func (s *ConfigSuite) TestLimitsModeMustBeKnown() {
 	config, _, err := Load("")
 	s.Require().NoError(err)

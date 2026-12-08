@@ -137,6 +137,7 @@ type Config struct {
 	Usage       Usage       `koanf:"usage"`
 	Knowledge   Knowledge   `koanf:"knowledge"`
 	Limits      Limits      `koanf:"limits"`
+	Permissions Permissions `koanf:"permissions"`
 	// Async configures background task queueing, in-process or standalone worker pools,
 	// queue selection, concurrency, and periodic scheduling.
 	Async Async `koanf:"async"`
@@ -214,6 +215,18 @@ type Knowledge struct {
 // router enforces.
 type LimitsMode string
 
+// PermissionsMode is how much of an end user's permissions the router enforces.
+type PermissionsMode string
+
+const (
+	// PermissionsEnforce refuses what an end user's permissions refuse.
+	PermissionsEnforce PermissionsMode = "enforce"
+	// PermissionsShadow works every refusal out, logs it as would refuse, and admits the request.
+	PermissionsShadow PermissionsMode = "shadow"
+	// PermissionsOff refuses an end-user device nothing.
+	PermissionsOff PermissionsMode = "off"
+)
+
 const (
 	// LimitsEnforce refuses what they refuse.
 	LimitsEnforce LimitsMode = "enforce"
@@ -290,6 +303,12 @@ type AsyncWorker struct {
 // AsyncScheduler configures periodic task scheduling.
 type AsyncScheduler struct {
 	Enabled bool `koanf:"enabled"`
+}
+
+// Permissions is what the router does about what an end user may do.
+type Permissions struct {
+	// Mode is enforce, shadow or off. Empty is shadow.
+	Mode PermissionsMode `koanf:"mode"`
 }
 
 // Limits is what the router does about an organization's money before its work: a suspension,
@@ -820,6 +839,7 @@ var variables = map[string]string{
 	"usage.redis_url":  "ROUTER_USAGE_REDIS_URL",
 
 	"limits.mode":          "ROUTER_LIMITS_MODE",
+	"permissions.mode":     "ROUTER_PERMISSIONS_MODE",
 	"limits.slack_token":   "ROUTER_LIMITS_SLACK_TOKEN",
 	"limits.slack_channel": "ROUTER_LIMITS_SLACK_CHANNEL",
 	"limits.app_url":       "ROUTER_LIMITS_APP_URL",
@@ -925,7 +945,8 @@ func Defaults() Config {
 			string(pricing.BytesWritten):  {USD: 2, Per: 1_000_000_000, Minimum: 10_000},
 			string(pricing.ByteHours):     {USD: 0.33, Per: 730_000_000_000},
 		}, MinChunk: ingest.DefaultLimits.MinChunk, MaxHeading: ingest.DefaultLimits.MaxHeading},
-		Limits: Limits{Mode: LimitsEnforce},
+		Limits:      Limits{Mode: LimitsEnforce},
+		Permissions: Permissions{Mode: PermissionsShadow},
 		Async: Async{
 			Backend: AsyncBackendAsynq,
 			Scope:   AsyncScopeBoth,
@@ -1029,6 +1050,9 @@ func Load(path string) (Config, string, error) {
 	}
 	if os.Getenv("ROUTER_CHORUS_ASR_MODE") != "" || k.Exists("agent.chorus_asr_mode") {
 		config.Retired = append(config.Retired, chorusASRModeRetired)
+	}
+	if config.Permissions.Mode == "" {
+		config.Permissions.Mode = PermissionsShadow
 	}
 	if config.Limits.Mode == "" {
 		config.Limits.Mode = LimitsEnforce
@@ -1317,6 +1341,12 @@ func (c Config) validate() error {
 	default:
 		return fmt.Errorf("config: limits.mode (ROUTER_LIMITS_MODE) is %s, %s or %s, got %q",
 			LimitsEnforce, LimitsShadow, LimitsOff, c.Limits.Mode)
+	}
+	switch c.Permissions.Mode {
+	case PermissionsEnforce, PermissionsShadow, PermissionsOff:
+	default:
+		return fmt.Errorf("config: permissions.mode (ROUTER_PERMISSIONS_MODE) is %s, %s or %s, got %q",
+			PermissionsEnforce, PermissionsShadow, PermissionsOff, c.Permissions.Mode)
 	}
 	if err := c.Async.validate(); err != nil {
 		return err
@@ -1745,6 +1775,7 @@ func (c Config) export() error {
 		"usage.redis_url":  c.Usage.RedisURL,
 
 		"limits.mode":          string(c.Limits.Mode),
+		"permissions.mode":     string(c.Permissions.Mode),
 		"limits.slack_token":   c.Limits.SlackToken,
 		"limits.slack_channel": c.Limits.SlackChannel,
 		"limits.app_url":       c.Limits.AppURL,

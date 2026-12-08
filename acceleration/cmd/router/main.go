@@ -880,6 +880,7 @@ func runProcess(settings config.Config, logger *slog.Logger, workerOnly bool) er
 	// and app, so a deployment without a database enforces none of them, and may run only
 	// with limits off. Money is read from the usage service, and from Postgres without one.
 	warnLimits(settings, logger)
+	warnPermissions(settings, logger)
 	warnKnowledgeLimits(settings, logger)
 	// Checked here as well as where the backends are built, since a router that cannot build
 	// them serves without knowledge rather than failing.
