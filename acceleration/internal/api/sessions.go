@@ -708,9 +708,13 @@ func (s *Server) carryOn(ctx context.Context, id string, refuse func(error) erro
 		return nil, nil, failure
 	}
 	spec.Greeting = ""
+	// Checked only when a device opened what is carried on (by the kind it was opened with,
+	// before the carrier's is written over it): the app's backend chose the features of a session
+	// it opened. Set it to !over.byRouter to check every carry-on.
+	spec.OpenedByRequest = !over.byRouter && spec.OpenedByRequest && !spec.Caller.ServerSide &&
+		(spec.CallerKind.IsEndUser() || spec.CallerKind == auth.KindAnonymous)
 	spec.Caller = CallerFrom(ctx)
 	spec.CallerKind = KindFrom(ctx)
-	spec.OpenedByRequest = !over.byRouter
 	over.over(&spec)
 
 	reopened, err := s.sessions.Create(ctx, spec)
@@ -856,6 +860,9 @@ func (s *Server) reopenedFromRow(ctx context.Context, id string) (session.Spec, 
 	spec.ID = row.ID
 	spec.Reopened = row.CreatedAt
 	spec.CustomerID = row.CustomerID
+	// Who opened it, for carryOn to tell a device's session from its backend's: the row keeps the
+	// kind it was opened with, not whether a request or the router opened it.
+	spec.CallerKind, spec.OpenedByRequest = auth.Kind(row.CallerKind), true
 	spec.Text = true
 	spec.PersistConversation = true
 	spec.ConversationID = row.ConversationID

@@ -158,8 +158,8 @@ func (s *PermissionsSuite) TestAGuestsForkIsChecked() {
 	s.Contains(message, `"session.incognito"`)
 }
 
-// A resume carries an ended conversation on with the tools the device sends: unchecked, a guest
-// would give the model tools it may not declare.
+// A resume carries an ended conversation the device opened on with the tools the device sends:
+// unchecked, a guest would give the model tools it may not declare.
 func (s *PermissionsSuite) TestAGuestsResumeIsChecked() {
 	opened := s.guestClient.createSession(CreateSessionRequest{})
 	s.guestClient.stopSession(opened.Id)
@@ -171,6 +171,37 @@ func (s *PermissionsSuite) TestAGuestsResumeIsChecked() {
 	s.Equal(http.StatusForbidden, status)
 	s.Equal(errcode.PermissionDenied, code)
 	s.Contains(message, `"session.tools"`)
+}
+
+// The app's backend chose the features of a session it opened for a guest: carrying it on is not
+// checked against the guest's permissions, so the guest's carry-on keeps the search its config
+// turns on. Checked, the carry-on would lose it.
+func (s *PermissionsSuite) TestAGuestCarryingOnABackendOpenedSessionIsNotChecked() {
+	configID, guest := s.schedulingConfig(), s.data.createGuest()
+	acting := s.serverClient.actingFor(guest)
+	opened := acting.createSession(CreateSessionRequest{ConfigId: &configID})
+	acting.stopSession(opened.Id)
+
+	status, payload := guest.call(http.MethodPost, "/v1/agents/sessions/"+opened.Id+"/resume", ResumeSessionRequest{})
+
+	s.Require().Equal(http.StatusOK, status, string(payload))
+	carried := s.heldSession(opened.Id)
+	s.Contains(carried.Tools(), "search")
+	s.True(carried.Spec().Scheduling.Enabled)
+}
+
+// The control: a guest carrying on a session it opened itself is still checked.
+func (s *PermissionsSuite) TestAGuestCarryingOnItsOwnSessionIsChecked() {
+	configID := s.schedulingConfig()
+	opened := s.guestClient.createSession(CreateSessionRequest{ConfigId: &configID})
+	s.guestClient.stopSession(opened.Id)
+
+	s.Require().Equal(http.StatusOK, s.guestClient.do(http.MethodPost, "/v1/agents/sessions/"+opened.Id+"/resume",
+		ResumeSessionRequest{}, nil))
+
+	carried := s.heldSession(opened.Id)
+	s.NotContains(carried.Tools(), "search")
+	s.False(carried.Spec().Scheduling.Enabled)
 }
 
 // Search and the scheduling tools are on in the agent config, not asked for by the device, so a
