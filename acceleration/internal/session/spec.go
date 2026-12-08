@@ -141,14 +141,15 @@ type Spec struct {
 	// conversation is kept from another by. The API fills it in from the credential.
 	CallerKind auth.Kind
 	// OpenedByRequest is a session a request opened or carried on (createSession, the socket, a
-	// fork, a resume, a message to an ended conversation), not one the router opened itself (a
-	// child agent, a scheduled task's run, a channel's session). Only such a session of an end
-	// user's device is checked against its permissions (Manager.Create): the others take their
-	// features from the app's agent config, and no device waits on their answer.
+	// fork, a resume, a message to an ended conversation, a scheduled run's carry-on: CarriedOn),
+	// not one the router opened itself (a child agent, a scheduled task's first run, a channel's
+	// session). Only such a session of an end user's device is checked against its permissions
+	// (Manager.Create; a scheduled run's carry-on is server-side, so it is not): the others take
+	// their features from the app's agent config, and no device waits on their answer.
 	OpenedByRequest bool
-	// DeviceOpened is whether an end user's device first opened the session (DeviceKind of the
-	// caller it was opened as). Create sets it for a session that carries nothing on; a carry-on
-	// keeps it, or reads it off the row's caller_kind, so it never names who carried it on last.
+	// DeviceOpened is whether the session was first opened as an end user's kind (DeviceKind),
+	// whoever opened it. Create sets it for a session that carries nothing on; a carry-on keeps
+	// it, or reads it off the row's caller_kind, so it never names who carried it on last.
 	DeviceOpened bool
 	// Inherited are the permissions the session it carries on already used (Uses), which the
 	// check does not ask for again (CarriedOn). Create clears it once checked.
@@ -1034,8 +1035,8 @@ func (s Spec) requiredPermissions() []permission.Name {
 // since the backend chose its own features. A scheduled task's run carries on as its server-side
 // caller, which is not checked at all.
 func (s *Spec) CarriedOn(caller routing.Caller, kind auth.Kind) {
+	// Remove this if to check every carry-on in full.
 	if !s.DeviceOpened {
-		// Remove this line to check every carry-on in full.
 		s.Inherited = s.Uses()
 	}
 	s.Caller, s.CallerKind, s.OpenedByRequest = caller, kind, true

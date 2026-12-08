@@ -494,7 +494,7 @@ func (m *Manager) Create(ctx context.Context, spec Spec) (_ *Session, failure er
 	// Checked here, on the merged spec, so a feature the agent config or a parent session turns on
 	// counts as much as one the device asked for.
 	if spec.Reopened.IsZero() {
-		spec.DeviceOpened = endUserKind(spec)
+		spec.DeviceOpened = DeviceKind(spec.CallerKind)
 	}
 	if err := m.checkPermissions(ctx, &spec); err != nil {
 		return nil, err
@@ -3122,18 +3122,17 @@ func (m *Manager) checkPermissions(ctx context.Context, spec *Spec) error {
 	return nil
 }
 
-// endUserKind reports whether spec was opened by an end user's device rather than the customer's
-// backend. A spec the router opens itself names no kind.
+// endUserKind reports whether spec's caller is an end user's device, rather than the customer's
+// backend or the router acting server-side for a user (a scheduled task's run).
 func endUserKind(spec Spec) bool {
-	return DeviceKind(spec.CallerKind, spec.Caller)
+	return !spec.Caller.ServerSide && DeviceKind(spec.CallerKind)
 }
 
-// DeviceKind reports whether a caller of kind is an end user's device rather than the customer's
-// backend.
-func DeviceKind(kind auth.Kind, caller routing.Caller) bool {
-	if caller.ServerSide {
-		return false
-	}
+// DeviceKind reports whether kind is an end user's. Who opened a session (Spec.DeviceOpened) is
+// decided by its kind alone, the one thing its row keeps, so a carry-on in this process and one
+// from the row after a restart agree. A session the router opened for a guest (a scheduled run)
+// counts as a device's: a column on the row saying who opened it would let such a one skip.
+func DeviceKind(kind auth.Kind) bool {
 	return kind == auth.KindAuthenticated || kind == auth.KindGuest || kind == auth.KindAnonymous
 }
 

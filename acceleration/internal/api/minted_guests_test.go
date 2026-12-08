@@ -178,6 +178,32 @@ func (s *ScheduledTasksSuite) TestAMintedGuestsTaskStillRunsInSessionsThatOfferT
 	s.NotContains(s.model().toolsOffered(), "schedule_task", "in the session a later run carried on")
 }
 
+// Who opened a session is decided by its kind alone, so a guest's carry-on of the session a run
+// opened for it is checked the same whether the session ended in this process or is carried on
+// from its row after a restart.
+func (s *ScheduledTasksSuite) TestAGuestsCarryOnOfARunsSessionIsCheckedTheSameHereAndFromItsRow() {
+	config, guest := s.agentWithScheduling(nil), s.mintedGuest()
+	task := s.guestsTask(guest, config)
+	s.runWorker()
+	s.makeDue(task)
+	s.delivered(task)
+	s.awaitHeard("Remind them to stretch.", "the task never ran")
+	id := s.taskReloaded(task).SessionID
+	carriedOn := func() bool {
+		s.Require().Equal(http.StatusOK, guest.do(http.MethodPost, "/v1/agents/sessions/"+id+"/resume", ResumeSessionRequest{}, nil))
+		return s.heldSession(id).Spec().Scheduling.Enabled
+	}
+
+	s.endHere(id)
+	here := carriedOn()
+	_, err := s.router.sessions.Close(id, session.Owner{CustomerID: s.customerID(), UserID: guest.userID, Kind: auth.KindAuthenticated})
+	s.Require().NoError(err)
+	fromRow := carriedOn()
+
+	s.Equal(fromRow, here, "the same carry-on is checked differently here and from the row")
+	s.False(here, "a guest's carry-on of a session opened for it is checked in full")
+}
+
 // unreadMinted makes whether the user is minted unreadable, and unknown to the router again.
 func (s *ScheduledTasksSuite) unreadMinted(user *testClient) {
 	client := s.live.Redis()

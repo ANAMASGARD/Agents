@@ -855,7 +855,7 @@ func (s *Server) reopenedFromRow(ctx context.Context, id string) (session.Spec, 
 	spec.Reopened = row.CreatedAt
 	spec.CustomerID = row.CustomerID
 	// The row keeps the kind it was opened with, which a reopen does not change.
-	spec.DeviceOpened = session.DeviceKind(auth.Kind(row.CallerKind), routing.Caller{})
+	spec.DeviceOpened = session.DeviceKind(auth.Kind(row.CallerKind))
 	spec.Text = true
 	spec.PersistConversation = true
 	spec.ConversationID = row.ConversationID
