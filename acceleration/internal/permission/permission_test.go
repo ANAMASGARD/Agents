@@ -44,6 +44,7 @@ func (s *PermissionSuite) TestGuestAndAnonymousCanDoExactlyTheGuestFive() {
 
 func (s *PermissionSuite) TestAnUnknownKindCanDoNothing() {
 	set := For(auth.Kind("robot"), routing.Caller{})
+	s.Empty(set.Line(), "a kind the map does not have is no label of its own")
 	for _, name := range All {
 		s.False(set.Can(name), string(name))
 	}
@@ -57,6 +58,7 @@ func (s *PermissionSuite) TestForReadsARouterMintedGuestAsAGuest() {
 	set := For(auth.KindAuthenticated, routing.Caller{Guest: true})
 	s.False(set.Can(SessionVoice))
 	s.True(set.Can(TurnCreate))
+	s.Equal(auth.KindGuest, set.Line())
 }
 
 func (s *PermissionSuite) TestMissingNamesOnlyWhatIsMissing() {

@@ -66,19 +66,31 @@ var kinds = map[auth.Kind]permissions{
 
 // Set holds what one caller can do. The empty Set can do nothing.
 type Set struct {
+	line        auth.Kind
 	permissions permissions
 }
 
 // For is the Set of a caller. A guest the router minted has a token of kind authenticated, so
 // caller.Guest is what puts it on the guest line.
 func For(kind auth.Kind, caller routing.Caller) Set {
+	line := kind
 	switch {
 	case caller.ServerSide:
-		return Set{permissions: kinds[auth.KindServer]}
+		line = auth.KindServer
 	case caller.Guest && kind == auth.KindAuthenticated:
-		return Set{permissions: kinds[auth.KindGuest]}
+		line = auth.KindGuest
 	}
-	return Set{permissions: kinds[kind]}
+	granted, known := kinds[line]
+	if !known {
+		line = ""
+	}
+	return Set{line: line, permissions: granted}
+}
+
+// Line is the kind whose line of the map the Set was read from, or empty for a kind the map does
+// not have. A metric labels a caller with it, so a minted guest counts as a guest.
+func (s Set) Line() auth.Kind {
+	return s.line
 }
 
 // Can reports whether the caller has the permission.

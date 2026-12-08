@@ -1637,6 +1637,7 @@ func runProcess(settings config.Config, logger *slog.Logger, workerOnly bool) er
 		ConnectorDataKeys:     connectorDataKeys,
 		TrustedProxies:        trustedProxies,
 		AuthMode:              authMode,
+		PermissionsMode:       settings.Permissions.Mode,
 		DataRetention:         settings.DataMove.Retention,
 		PrivateModelEndpoints: settings.Models.PrivateEndpoints,
 		PublicURL:             settings.PublicURL,

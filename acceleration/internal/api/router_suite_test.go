@@ -315,6 +315,9 @@ type RouterSuite struct {
 	// limitsMode is the suite's ROUTER_LIMITS_MODE, for a suite to set before it starts the
 	// harness. Empty is enforce.
 	limitsMode config.LimitsMode
+	// permissionsMode is the suite's ROUTER_PERMISSIONS_MODE, for a suite to set before it starts
+	// the harness. Empty is enforce, as the spec has tests run.
+	permissionsMode config.PermissionsMode
 	// privateModels lets the suite's custom models sit on a private address, as a self-hosted
 	// router's models.private_endpoints does; a suite sets it before it starts the harness.
 	privateModels bool
@@ -929,6 +932,7 @@ func (s *RouterSuite) SetupSuite() {
 		Live:            liveClient,
 		Auth:            s.authenticator(),
 		AuthMode:        s.authMode(),
+		PermissionsMode: cmp.Or(s.permissionsMode, config.PermissionsEnforce),
 		ShardRouting:    s.shardRouting,
 		Shards:          s.shards,
 		Phone:           s.telephony(logger),

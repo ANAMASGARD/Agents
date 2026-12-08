@@ -29,8 +29,10 @@ func API(route *routing.Router, d *Deps) {
 	route.Middleware(d.RequireApp()).Group(func(route *routing.Router) {
 		// Client-accessible WebSockets and controller-based agent resources.
 		route.Prefix("/agents").Group(func(route *routing.Router) {
-			route.Get("/sessions/{id}/events", routing.HTTP(d.WatchSession)).Name("WatchSession")
-			route.Get("/socket", routing.HTTP(d.OpenSocketSession)).Name("OpenSocketSession")
+			route.Get("/sessions/{id}/events", routing.HTTP(d.WatchSession)).Name("WatchSession").
+				Middleware(d.Permitted("watchSession"))
+			route.Get("/socket", routing.HTTP(d.OpenSocketSession)).Name("OpenSocketSession").
+				Middleware(d.Permitted("openSocketSession"))
 
 			sessions.Register(route, d.Sessions)
 			simulations.Register(route, d.Simulations)

@@ -66,6 +66,7 @@ func (s *RouterStartSuite) SetupSuite() {
 	s.settings = config.Defaults()
 	s.settings.Postgres.DSN = testenv.Database(dsn, "start")
 	s.settings.Addr = "127.0.0.1:0"
+	s.settings.Permissions.Mode = config.PermissionsEnforce
 	// api_key, the default, wants a keyring to seal the keys it issues; a router of no
 	// customer needs none.
 	s.settings.Development = true

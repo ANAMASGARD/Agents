@@ -52,6 +52,7 @@ import (
 	"github.com/GetStream/Vision-Agents/acceleration/internal/auth"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/channels"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/concurrency"
+	"github.com/GetStream/Vision-Agents/acceleration/internal/config"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/connectors/core"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/connectors/credentialstores/pgsealed"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/connectors/slackapps"
@@ -69,6 +70,7 @@ import (
 	"github.com/GetStream/Vision-Agents/acceleration/internal/node"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/omnichannel"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/options"
+	"github.com/GetStream/Vision-Agents/acceleration/internal/permission"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/phone"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/policy"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/pricing"
@@ -252,6 +254,9 @@ type Options struct {
 	// where the tenant is a header rather than something anybody proved. Empty means
 	// noauth, matching Auth being absent.
 	AuthMode auth.Mode
+	// PermissionsMode is how much of an end user's permissions a device is held to
+	// (ROUTER_PERMISSIONS_MODE). Empty is enforce.
+	PermissionsMode config.PermissionsMode
 	// DataRetention is how long a customer moving away has to finish, which is how long
 	// their changes are recorded for.
 	DataRetention time.Duration
@@ -402,6 +407,7 @@ type Server struct {
 	manageAuth       auth.ManageAuthenticator
 	authenticator    auth.Authenticator
 	authMode         auth.Mode
+	permissionsMode  config.PermissionsMode
 	dataRetention    time.Duration
 	exportWritesWait time.Duration
 	exportLineWait   time.Duration
@@ -432,6 +438,9 @@ type Server struct {
 	// forkRecallLogs throttles the line a reopened fork whose parent's turns cannot be read
 	// logs, to once a minute per app.
 	forkRecallLogs quota.Throttle
+	// wouldRefuseLogs throttles the line shadow logs for a device it would refuse, to once a
+	// minute per app and operation.
+	wouldRefuseLogs quota.Throttle
 	// connectorSecrets seals consent attempts; credentials stores what a consent got. Both
 	// are nil when connectors are off.
 	connectorSecrets *auth.Sealer
@@ -660,6 +669,7 @@ func NewServer(options Options, with ...Option) (*Server, error) {
 		dashboardURL:       options.DashboardURL,
 		authenticator:      authenticator,
 		authMode:           authMode,
+		permissionsMode:    options.PermissionsMode,
 		dataRetention:      retention,
 		exportWritesWait:   exportWritesWait,
 		exportLineWait:     exportLineWait,
@@ -1341,7 +1351,8 @@ func (s *Server) appAuthMiddleware() *apiauth.AppAuth {
 		RefuseUnauthenticated: func(w http.ResponseWriter, _ *http.Request) {
 			writeError(w, errMissingCustomer)
 		},
-		RefuseClientSide: s.refuseClientSide,
+		RefuseClientSide:        s.refuseClientSide,
+		RefuseWithoutPermission: s.refuseWithoutPermission,
 	}
 }
 
@@ -1355,6 +1366,42 @@ func (s *Server) refuseClientSide(w http.ResponseWriter, r *http.Request) bool {
 		"method", r.Method, "path", loggedPath(s.mux, r))
 	writeError(w, errServerSideOnly)
 	return true
+}
+
+// refuseWithoutPermission answers an end user's device that lacks a permission operation needs,
+// and reports whether it did. In shadow it only logs and counts what it would refuse.
+func (s *Server) refuseWithoutPermission(w http.ResponseWriter, r *http.Request, operation string) bool {
+	ctx := r.Context()
+	if _, known := CustomerFrom(ctx); !known || ServerSideFrom(ctx) || s.permissionsMode == config.PermissionsOff {
+		return false
+	}
+	set := permission.For(KindFrom(ctx), CallerFrom(ctx))
+	refusal := errNoPermissionsListed
+	need, listed := permission.Operations[operation]
+	var missing []permission.Name
+	if listed {
+		missing = set.Missing(need)
+		if missing == nil {
+			return false
+		}
+		refusal = permissionDenied((&permission.DeniedError{Missing: missing}).Error())
+	}
+	if s.permissionsMode == config.PermissionsShadow {
+		permission.WouldRefuse.WithLabelValues("operation", string(set.Line()), operation).Inc()
+		if customer, _ := CustomerFrom(ctx); s.wouldRefuseLogs.Due(customer+"\x00"+operation, time.Minute) {
+			s.logger.InfoContext(ctx, "would refuse a device an operation",
+				"kind", set.Line(), "operation", operation, "listed", listed, "missing", missing)
+		}
+		return false
+	}
+	writeError(w, refusal)
+	return true
+}
+
+// errNoPermissionsListed refuses every device an operation permission.Operations does not name.
+var errNoPermissionsListed = APIError{
+	Type: ErrorTypePermission, Code: codePermissionDenied,
+	Message: "the operation does not list permissions for a device",
 }
 
 var errServerSideOnly = APIError{
