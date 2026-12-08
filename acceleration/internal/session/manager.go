@@ -489,8 +489,8 @@ func (m *Manager) Create(ctx context.Context, spec Spec) (_ *Session, failure er
 	}
 	spec.Attribution.UsageCategories = categories
 	spec.Attribution.SessionID = spec.ID
-	// We check the merged spec, so a feature that the agent config or a parent session turns on
-	// counts like one that the device asked for.
+	// The check reads the merged spec, and Spec.features tells the features of the agent config
+	// from all the others.
 	if spec.Reopened.IsZero() {
 		spec.BackendOpened = !DeviceKind(spec.CallerKind)
 	}
@@ -3073,8 +3073,9 @@ func threadShaped(folded string) bool {
 	return err == nil && len(rest) == 36
 }
 
-// checkPermissions removes the features that the caller may not have and refuses the session when a
-// needed permission is missing. In shadow mode it only logs.
+// checkPermissions refuses a session that has a feature the device asked for and may not have.
+// A feature that only the agent config turned on is taken out of the session instead. In shadow
+// mode it only logs.
 func (m *Manager) checkPermissions(ctx context.Context, spec *Spec) error {
 	// The permissions that the carried-on session already used are not checked again. They are not
 	// stored, so a fork of this session is checked in full.
@@ -3084,7 +3085,8 @@ func (m *Manager) checkPermissions(ctx context.Context, spec *Spec) error {
 		return nil
 	}
 	set := permission.For(spec.CallerKind, spec.Caller)
-	result := m.options.Permissions.Session(ctx, set, spec.features(), inherited, spec.CustomerID, spec.ID)
+	asked, configured := spec.features()
+	result := m.options.Permissions.Session(ctx, set, asked, configured, inherited, spec.CustomerID, spec.ID)
 	spec.drop(result.Drop())
 	return stack.Wrap(result.Err())
 }
