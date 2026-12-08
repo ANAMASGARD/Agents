@@ -209,6 +209,9 @@ type Spec struct {
 	// the grant changes it causes are audited with no request or session id. The row is the
 	// use of a credential, which its owner is owed; nothing in it names the conversation.
 	Incognito bool
+	// runIncognito is true when Manager.Run made the session incognito. The router chose it, so the
+	// permission check does not count it as a feature the device asked for.
+	runIncognito bool
 	// Title and Description are the caller's own names for the conversation, for a list a
 	// person reads. Never shown to the model: what a conversation is called is a label on
 	// it rather than part of it.
@@ -1012,16 +1015,14 @@ func (s Spec) duplex() agent.DuplexOptions {
 	}
 }
 
-// features lists what the session has that a permission guards. configured is what the agent
-// config turned on: its video source, connector bindings, search and scheduling. asked is every
-// other feature, whoever set it: the request, a fork's parent, the row of a resumed chat or a login.
-// Search also counts on a spec that is not normalized yet.
+// features lists the features of the session that a permission guards: asked by the caller, or
+// configured by the agent config. The incognito that Manager.Run sets is in neither.
 func (s Spec) features() (asked, configured permission.Features) {
 	video := s.VideoSource != ""
 	asked = permission.Features{
 		Voice:      !s.Text,
 		Video:      video && s.VideoSource != s.configVideo,
-		Incognito:  s.Incognito,
+		Incognito:  s.Incognito && !s.runIncognito,
 		Navigate:   s.Navigating,
 		Memory:     s.Memory.UserID != "",
 		Tools:      len(s.Tools) > 0,
