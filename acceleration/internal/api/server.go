@@ -1373,27 +1373,24 @@ func (s *Server) refuseClientSide(w http.ResponseWriter, r *http.Request) bool {
 // and reports whether it did. In shadow it only logs and counts what it would refuse.
 func (s *Server) refuseWithoutPermission(w http.ResponseWriter, r *http.Request, operation string) bool {
 	ctx := r.Context()
-	if _, known := CustomerFrom(ctx); !known || ServerSideFrom(ctx) || s.permissionsMode == config.PermissionsOff {
+	if _, known := CustomerFrom(ctx); !known || ServerSideFrom(ctx) {
 		return false
 	}
 	set := permission.For(KindFrom(ctx), CallerFrom(ctx))
-	refusal := errNoPermissionsListed
-	need, listed := permission.Operations[operation]
-	var missing []permission.Name
-	if listed {
-		missing = set.Missing(need)
-		if missing == nil {
-			return false
-		}
-		refusal = permissionDenied((&permission.DeniedError{Missing: missing}).Error())
-	}
-	if s.permissionsMode == config.PermissionsShadow {
-		permission.WouldRefuse.WithLabelValues("operation", string(set.Line()), operation).Inc()
+	check := permission.CheckOperation(s.permissionsMode, set, operation)
+	if check.Shadow {
 		if customer, _ := CustomerFrom(ctx); s.wouldRefuseLogs.Due(customer+"\x00"+operation, time.Minute) {
 			s.logger.InfoContext(ctx, "would refuse a device an operation",
-				"kind", set.Line(), "operation", operation, "listed", listed, "missing", missing)
+				"kind", set.Line(), "operation", operation, "listed", check.Listed, "missing", check.Missing)
 		}
 		return false
+	}
+	if !check.Refuse {
+		return false
+	}
+	refusal := errNoPermissionsListed
+	if check.Listed {
+		refusal = permissionDenied((&permission.DeniedError{Missing: check.Missing}).Error())
 	}
 	writeError(w, refusal)
 	return true

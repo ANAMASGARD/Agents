@@ -151,7 +151,7 @@ type Spec struct {
 	// whoever opened it. Create sets it for a session that carries nothing on; a carry-on keeps
 	// it, or reads it off the row's caller_kind, so it never names who carried it on last.
 	DeviceOpened bool
-	// Inherited are the permissions the session it carries on already used (Uses), which the
+	// Inherited are the permissions the session it carries on already used (Features.Uses), which the
 	// check does not ask for again (CarriedOn). Create clears it once checked.
 	Inherited []permission.Name
 	// Attribution is who every row the session writes is billed to and asked for by: the key
@@ -1008,26 +1008,32 @@ func (s Spec) duplex() agent.DuplexOptions {
 	}
 }
 
-// requiredPermissions are the permissions the features of the session need, each listed by hand.
-func (s Spec) requiredPermissions() []permission.Name {
-	var need []permission.Name
-	for _, feature := range []struct {
-		used bool
-		name permission.Name
-	}{
-		{!s.Text, permission.SessionVoice},
-		{s.VideoSource != "", permission.SessionVideo},
-		{s.Incognito, permission.SessionIncognito},
-		{s.Navigating, permission.SessionNavigate},
-		{s.Memory.UserID != "", permission.SessionMemory},
-		{len(s.Tools) > 0, permission.SessionTools},
-		{len(s.ConnectorBindings) > 0 || len(s.ConnectorSelections) > 0, permission.SessionConnectors},
-	} {
-		if feature.used {
-			need = append(need, feature.name)
+// features are what the session has that a permission guards. Search is on also on a spec not
+// yet normalized (CarriedOn), where an empty SearchTarget is the default search.
+func (s Spec) features() permission.Features {
+	return permission.Features{
+		Voice:      !s.Text,
+		Video:      s.VideoSource != "",
+		Incognito:  s.Incognito,
+		Navigate:   s.Navigating,
+		Memory:     s.Memory.UserID != "",
+		Tools:      len(s.Tools) > 0,
+		Connectors: len(s.ConnectorBindings) > 0 || len(s.ConnectorSelections) > 0,
+		Search:     s.SearchTarget != noSearch,
+		Scheduling: s.Scheduling.Enabled,
+	}
+}
+
+// drop takes features out of the session, by the permission each needs.
+func (s *Spec) drop(names []permission.Name) {
+	for _, name := range names {
+		switch name {
+		case permission.SearchRun:
+			s.SearchTarget = noSearch
+		case permission.TaskManage:
+			s.Scheduling.Enabled = false
 		}
 	}
-	return need
 }
 
 // CarriedOn readies an ended session's spec to be carried on by caller, of kind. A session a
@@ -1037,34 +1043,7 @@ func (s Spec) requiredPermissions() []permission.Name {
 func (s *Spec) CarriedOn(caller routing.Caller, kind auth.Kind) {
 	// Remove this if to check every carry-on in full.
 	if !s.DeviceOpened {
-		s.Inherited = s.Uses()
+		s.Inherited = s.features().Uses()
 	}
 	s.Caller, s.CallerKind, s.OpenedByRequest = caller, kind, true
-}
-
-// Uses are the permissions the features the session has need: requiredPermissions and the
-// features withoutPermission lists that are on.
-func (s Spec) Uses() []permission.Name {
-	used := s.requiredPermissions()
-	for name, feature := range withoutPermission {
-		if feature.on(s) {
-			used = append(used, name)
-		}
-	}
-	return used
-}
-
-// withoutPermission are features the agent config turns on by itself, so a caller without their
-// permission gets a session without them rather than a refusal. on says whether the session has
-// the feature, also on a spec not yet normalized (Uses), where an empty SearchTarget is the
-// default search; drop takes it out. To refuse one instead, move it to requiredPermissions.
-var withoutPermission = map[permission.Name]optionalFeature{
-	permission.SearchRun:  {func(s Spec) bool { return s.SearchTarget != noSearch }, func(s *Spec) { s.SearchTarget = noSearch }},
-	permission.TaskManage: {func(s Spec) bool { return s.Scheduling.Enabled }, func(s *Spec) { s.Scheduling.Enabled = false }},
-}
-
-// optionalFeature is a feature withoutPermission takes out of a session.
-type optionalFeature struct {
-	on   func(Spec) bool
-	drop func(*Spec)
 }

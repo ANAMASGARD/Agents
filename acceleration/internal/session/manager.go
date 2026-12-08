@@ -3075,51 +3075,26 @@ func threadShaped(folded string) bool {
 	return err == nil && len(rest) == 36
 }
 
-// checkPermissions takes out of spec the features withoutPermission lists that it has and its
-// caller has no permission for, and refuses the ones requiredPermissions lists. Only a session a
-// device's request opened is checked. In shadow it takes out and refuses nothing, and logs and
-// counts what enforce would have.
+// checkPermissions takes out of spec the features its caller has no permission for that it goes
+// without, and refuses the ones it needs (permission.CheckSession). Only a session a device's
+// request opened is checked. In shadow it takes out and refuses nothing, and logs what enforce
+// would have.
 func (m *Manager) checkPermissions(ctx context.Context, spec *Spec) error {
 	// What the carried-on session already used is not asked for again, only what this adds. It is
 	// not kept, so a fork of this session is checked in full.
 	inherited := spec.Inherited
 	spec.Inherited = nil
-	mode := m.options.PermissionsMode
-	if !spec.OpenedByRequest || !endUserKind(*spec) || mode == config.PermissionsOff {
+	if !spec.OpenedByRequest || !endUserKind(*spec) {
 		return nil
 	}
 	set := permission.For(spec.CallerKind, spec.Caller)
-	var dropped []permission.Name
-	for name, feature := range withoutPermission {
-		if set.Can(name) || !feature.on(*spec) || slices.Contains(inherited, name) {
-			continue
-		}
-		dropped = append(dropped, name)
-		if mode != config.PermissionsShadow {
-			feature.drop(spec)
-		}
-	}
-	missing := set.Missing(slices.DeleteFunc(spec.requiredPermissions(), func(name permission.Name) bool {
-		return slices.Contains(inherited, name)
-	}))
-	if mode != config.PermissionsShadow {
-		if missing != nil {
-			return stack.Wrap(&permission.DeniedError{Missing: missing})
-		}
-		return nil
-	}
-	if dropped == nil && missing == nil {
-		return nil
-	}
-	slices.Sort(dropped)
-	for _, name := range slices.Concat(dropped, missing) {
-		permission.WouldRefuse.WithLabelValues("session", string(set.Line()), string(name)).Inc()
-	}
-	if m.wouldRefuseLogs.Due(spec.CustomerID, time.Minute) {
+	result := permission.CheckSession(m.options.PermissionsMode, set, spec.features(), inherited)
+	spec.drop(result.Drop())
+	if result.Shadow && m.wouldRefuseLogs.Due(spec.CustomerID, time.Minute) {
 		m.logger.InfoContext(ctx, "would refuse a device a session feature", "app_id", spec.CustomerID,
-			"session", spec.ID, "kind", set.Line(), "missing", missing, "dropped", dropped)
+			"session", spec.ID, "kind", set.Line(), "missing", result.Missing, "dropped", result.Dropped)
 	}
-	return nil
+	return stack.Wrap(result.Err())
 }
 
 // endUserKind reports whether spec's caller is an end user's device, rather than the customer's

@@ -11,7 +11,9 @@ import (
 	"github.com/GetStream/Vision-Agents/acceleration/internal/agent"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/audiofloor"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/auth"
+	"github.com/GetStream/Vision-Agents/acceleration/internal/config"
 	persistent "github.com/GetStream/Vision-Agents/acceleration/internal/conversation"
+	"github.com/GetStream/Vision-Agents/acceleration/internal/permission"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/routing"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/sandbox"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/store"
@@ -544,4 +546,17 @@ func (s *SpecSuite) TestAReopenKeepsTheRowsTagsAndFillsTheLimitWithTheConfigsInK
 	spec.KeepTags(store.AgentSession{Tags: map[string]string{"row": "r"}})
 	s.Len(spec.Tags, routing.TagLimit-1)
 	s.NotContains(spec.Tags, projectTag)
+}
+
+// A feature permission takes out of a session but drop leaves on would be counted as dropped and
+// still be offered.
+func (s *SpecSuite) TestDropTakesOutEveryFeaturePermissionCanTakeOut() {
+	spec := Spec{Scheduling: store.AgentScheduling{Enabled: true}}
+	nothing := permission.For("", routing.Caller{})
+	dropped := permission.CheckSession(config.PermissionsEnforce, nothing, spec.features(), nil).Drop()
+	s.Require().NotEmpty(dropped)
+
+	spec.drop(dropped)
+
+	s.Empty(permission.CheckSession(config.PermissionsEnforce, nothing, spec.features(), nil).Drop())
 }
