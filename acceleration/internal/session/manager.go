@@ -3076,6 +3076,10 @@ func threadShaped(folded string) bool {
 // device's request opened is checked. In shadow it takes out and refuses nothing, and logs and
 // counts what enforce would have.
 func (m *Manager) checkPermissions(ctx context.Context, spec *Spec) error {
+	// What the carried-on session already used is not asked for again, only what this adds. It is
+	// not kept, so a fork of this session is checked in full.
+	inherited := spec.Inherited
+	spec.Inherited = nil
 	mode := m.options.PermissionsMode
 	if !spec.OpenedByRequest || !endUserKind(*spec) || mode == config.PermissionsOff {
 		return nil
@@ -3083,7 +3087,7 @@ func (m *Manager) checkPermissions(ctx context.Context, spec *Spec) error {
 	set := permission.For(spec.CallerKind, spec.Caller)
 	var dropped []permission.Name
 	for name, feature := range withoutPermission {
-		if set.Can(name) || !feature.on(*spec) {
+		if set.Can(name) || !feature.on(*spec) || slices.Contains(inherited, name) {
 			continue
 		}
 		dropped = append(dropped, name)
@@ -3091,7 +3095,9 @@ func (m *Manager) checkPermissions(ctx context.Context, spec *Spec) error {
 			feature.drop(spec)
 		}
 	}
-	missing := set.Missing(spec.requiredPermissions())
+	missing := set.Missing(slices.DeleteFunc(spec.requiredPermissions(), func(name permission.Name) bool {
+		return slices.Contains(inherited, name)
+	}))
 	if mode != config.PermissionsShadow {
 		if missing != nil {
 			return stack.Wrap(&permission.DeniedError{Missing: missing})

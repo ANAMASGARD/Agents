@@ -173,10 +173,9 @@ func (s *PermissionsSuite) TestAGuestsResumeIsChecked() {
 	s.Contains(message, `"session.tools"`)
 }
 
-// The app's backend chose the features of a session it opened for a guest: carrying it on is not
-// checked against the guest's permissions, so the guest's carry-on keeps the search its config
-// turns on. Checked, the carry-on would lose it.
-func (s *PermissionsSuite) TestAGuestCarryingOnABackendOpenedSessionIsNotChecked() {
+// The app's backend chose the features of a session it opened for a guest: a carry-on adding
+// nothing keeps the search and scheduling its config turns on. Checked in full, it would lose them.
+func (s *PermissionsSuite) TestAGuestCarryingOnABackendOpenedSessionKeepsItsFeatures() {
 	configID, guest := s.schedulingConfig(), s.data.createGuest()
 	acting := s.serverClient.actingFor(guest)
 	opened := acting.createSession(CreateSessionRequest{ConfigId: &configID})
@@ -188,6 +187,38 @@ func (s *PermissionsSuite) TestAGuestCarryingOnABackendOpenedSessionIsNotChecked
 	carried := s.heldSession(opened.Id)
 	s.Contains(carried.Tools(), "search")
 	s.True(carried.Spec().Scheduling.Enabled)
+}
+
+// What a carry-on of a backend's session adds is the guest's own asking: unchecked, a guest would
+// give the model tools by resuming a session its backend opened.
+func (s *PermissionsSuite) TestAGuestCarryingOnABackendOpenedSessionIsCheckedForWhatItAdds() {
+	configID, guest := s.schedulingConfig(), s.data.createGuest()
+	acting := s.serverClient.actingFor(guest)
+	opened := acting.createSession(CreateSessionRequest{ConfigId: &configID})
+	acting.stopSession(opened.Id)
+	executor := SessionToolExecutorClient
+
+	status, code, message := s.refusedWith(guest, http.MethodPost, "/v1/agents/sessions/"+opened.Id+"/resume",
+		ResumeSessionRequest{Tools: &[]SessionTool{{Name: "lookup", Description: "looks it up", Executor: &executor}}})
+
+	s.Equal(http.StatusForbidden, status)
+	s.Equal(errcode.PermissionDenied, code)
+	s.Contains(message, `"session.tools"`)
+}
+
+// Starting voice on a backend's session carried on is refused too. The operation check refuses it
+// before the session is reopened: startSessionVoice needs session.voice.
+func (s *PermissionsSuite) TestAGuestStartingVoiceOnABackendOpenedSessionIsRefused() {
+	configID, guest := s.schedulingConfig(), s.data.createGuest()
+	acting := s.serverClient.actingFor(guest)
+	opened := acting.createSession(CreateSessionRequest{ConfigId: &configID})
+	acting.stopSession(opened.Id)
+
+	status, code, message := s.refusedWith(guest, http.MethodPost, "/v1/agents/sessions/"+opened.Id+"/voice", nil)
+
+	s.Equal(http.StatusForbidden, status)
+	s.Equal(errcode.PermissionDenied, code)
+	s.Contains(message, `"session.voice"`)
 }
 
 // The control: a guest carrying on a session it opened itself is still checked.

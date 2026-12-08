@@ -146,6 +146,10 @@ type Spec struct {
 	// user's device is checked against its permissions (Manager.Create): the others take their
 	// features from the app's agent config, and no device waits on their answer.
 	OpenedByRequest bool
+	// Inherited are the permissions the session it carries on already used (Uses), which the
+	// check does not ask for again: set for a carry-on of a session the app's backend opened,
+	// whose own features the backend chose (api carryOn). Create clears it once checked.
+	Inherited []permission.Name
 	// Attribution is who every row the session writes is billed to and asked for by: the key
 	// it was opened with, its user and its usage categories, kept for its whole life, and its
 	// own id. Create takes it from the context it is given when the spec names no key, which
@@ -1022,11 +1026,24 @@ func (s Spec) requiredPermissions() []permission.Name {
 	return need
 }
 
+// Uses are the permissions the features the session has need: requiredPermissions and the
+// features withoutPermission lists that are on.
+func (s Spec) Uses() []permission.Name {
+	used := s.requiredPermissions()
+	for name, feature := range withoutPermission {
+		if feature.on(s) {
+			used = append(used, name)
+		}
+	}
+	return used
+}
+
 // withoutPermission are features the agent config turns on by itself, so a caller without their
 // permission gets a session without them rather than a refusal. on says whether the session has
-// the feature, and drop takes it out. To refuse one instead, move it to requiredPermissions.
+// the feature, also on a spec not yet normalized (Uses), where an empty SearchTarget is the
+// default search; drop takes it out. To refuse one instead, move it to requiredPermissions.
 var withoutPermission = map[permission.Name]optionalFeature{
-	permission.SearchRun:  {func(s Spec) bool { return s.searchTarget() != "" }, func(s *Spec) { s.SearchTarget = noSearch }},
+	permission.SearchRun:  {func(s Spec) bool { return s.SearchTarget != noSearch }, func(s *Spec) { s.SearchTarget = noSearch }},
 	permission.TaskManage: {func(s Spec) bool { return s.Scheduling.Enabled }, func(s *Spec) { s.Scheduling.Enabled = false }},
 }
 

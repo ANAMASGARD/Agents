@@ -708,11 +708,14 @@ func (s *Server) carryOn(ctx context.Context, id string, refuse func(error) erro
 		return nil, nil, failure
 	}
 	spec.Greeting = ""
-	// Checked only when a device opened what is carried on (by the kind it was opened with,
-	// before the carrier's is written over it): the app's backend chose the features of a session
-	// it opened. Set it to !over.byRouter to check every carry-on.
-	spec.OpenedByRequest = !over.byRouter && spec.OpenedByRequest && !spec.Caller.ServerSide &&
-		(spec.CallerKind.IsEndUser() || spec.CallerKind == auth.KindAnonymous)
+	// The app's backend chose the features of a session it opened (by the kind it was opened
+	// with, before the carrier's is written over it), so a carry-on of one is checked only for
+	// what it adds. Delete the if below to check all of every carry-on.
+	spec.Inherited = nil
+	if !spec.OpenedByRequest || spec.Caller.ServerSide || !(spec.CallerKind.IsEndUser() || spec.CallerKind == auth.KindAnonymous) {
+		spec.Inherited = spec.Uses()
+	}
+	spec.OpenedByRequest = !over.byRouter
 	spec.Caller = CallerFrom(ctx)
 	spec.CallerKind = KindFrom(ctx)
 	over.over(&spec)
