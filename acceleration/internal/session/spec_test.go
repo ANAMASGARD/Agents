@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 
 	"github.com/GetStream/Vision-Agents/acceleration/internal/agent"
@@ -575,4 +576,14 @@ func (s *SpecSuite) TestACarryOnIsCheckedInFullUnlessTheBackendOpenedTheSession(
 
 	s.Empty(unsaid.Inherited)
 	s.Contains(backends.Inherited, permission.SessionIncognito)
+}
+
+// testPermissions is the Checker of a Manager a test builds, in enforce as the tests run.
+var testPermissions = permission.NewChecker(config.Permissions{Mode: config.PermissionsEnforce}, slog.New(slog.DiscardHandler))
+
+// Without a Checker the first session a device opens would panic, so the router refuses to start.
+func TestAManagerNeedsAPermissionChecker(t *testing.T) {
+	_, err := NewManager(ManagerOptions{})
+
+	require.EqualError(t, err, "session: a permission checker is required")
 }
