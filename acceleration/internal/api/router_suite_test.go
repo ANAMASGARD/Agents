@@ -590,7 +590,10 @@ type RouterSuite struct {
 	sttInstances []routing.ProviderConfig
 	// speechToSpeech gives the sessions the suite's speech-to-speech stub, for a suite to set
 	// before it starts the harness. Off, a session naming one is refused.
-	speechToSpeech   bool
+	speechToSpeech bool
+	// sessionSearch gives the sessions the suite's search router, so a session offers the search
+	// tool, for a suite to set before it starts the harness. Off, no session offers it.
+	sessionSearch    bool
 	llmFactories     func(*llmrouter.Registry)
 	knowledgeRegions map[string]knowledge.Backend
 	sandboxTargets   map[string]string
@@ -1778,8 +1781,13 @@ func (s *RouterSuite) sessionManager(
 	if s.speechToSpeech {
 		speechToSpeech = streams.STS
 	}
+	var finding *searchrouter.Router
+	if s.sessionSearch {
+		finding = streams.Search
+	}
 	sessions, err := session.NewManager(session.ManagerOptions{
 		STS:           speechToSpeech,
+		Search:        finding,
 		Phone:         telephony,
 		Sandboxes:     sandboxes,
 		LLM:           streams.LLM,
@@ -1809,6 +1817,7 @@ func (s *RouterSuite) sessionManager(
 			s.speechMu.Unlock()
 			return edge, nil
 		},
+		PermissionsMode: cmp.Or(s.permissionsMode, config.PermissionsEnforce),
 	})
 	s.Require().NoError(err)
 	s.T().Cleanup(func() { _ = sessions.Shutdown() })
@@ -2186,6 +2195,7 @@ func (s *RouterSuite) otherNodeHolding(workers *dispatch.Pool, keyring *auth.Sea
 		Edge: func(context.Context, session.Spec, streamapp.Bound, *slog.Logger) (agent.Edge, error) {
 			return &silentEdge{inbound: make(chan agent.InboundAudio, 4)}, nil
 		},
+		PermissionsMode: cmp.Or(s.permissionsMode, config.PermissionsEnforce),
 	})
 	s.Require().NoError(err)
 	s.T().Cleanup(func() { _ = sessions.Shutdown() })

@@ -21,6 +21,7 @@ import (
 	"github.com/GetStream/Vision-Agents/acceleration/internal/llm"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/llm/mock"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/options"
+	"github.com/GetStream/Vision-Agents/acceleration/internal/permission"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/pricing"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/routing"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/sandbox"
@@ -139,6 +140,12 @@ type Spec struct {
 	// anonymous caller may go by any name, so the name alone cannot be what one person's
 	// conversation is kept from another by. The API fills it in from the credential.
 	CallerKind auth.Kind
+	// OpenedByRequest is a session a request opened or carried on (createSession, the socket, a
+	// fork, a resume, a message to an ended conversation), not one the router opened itself (a
+	// child agent, a scheduled task's run, a channel's session). Only such a session of an end
+	// user's device is checked against its permissions (Manager.Create): the others take their
+	// features from the app's agent config, and no device waits on their answer.
+	OpenedByRequest bool
 	// Attribution is who every row the session writes is billed to and asked for by: the key
 	// it was opened with, its user and its usage categories, kept for its whole life, and its
 	// own id. Create takes it from the context it is given when the spec names no key, which
@@ -991,4 +998,40 @@ func (s Spec) duplex() agent.DuplexOptions {
 		Backchannel:   s.Backchannel,
 		MinConfidence: s.MinConfidence,
 	}
+}
+
+// requiredPermissions are the permissions the features of the session need, each listed by hand.
+func (s Spec) requiredPermissions() []permission.Name {
+	var need []permission.Name
+	for _, feature := range []struct {
+		used bool
+		name permission.Name
+	}{
+		{!s.Text, permission.SessionVoice},
+		{s.VideoSource != "", permission.SessionVideo},
+		{s.Incognito, permission.SessionIncognito},
+		{s.Navigating, permission.SessionNavigate},
+		{s.Memory.UserID != "", permission.SessionMemory},
+		{len(s.Tools) > 0, permission.SessionTools},
+		{len(s.ConnectorBindings) > 0 || len(s.ConnectorSelections) > 0, permission.SessionConnectors},
+	} {
+		if feature.used {
+			need = append(need, feature.name)
+		}
+	}
+	return need
+}
+
+// withoutPermission are features the agent config turns on by itself, so a caller without their
+// permission gets a session without them rather than a refusal. on says whether the session has
+// the feature, and drop takes it out. To refuse one instead, move it to requiredPermissions.
+var withoutPermission = map[permission.Name]optionalFeature{
+	permission.SearchRun:  {func(s Spec) bool { return s.searchTarget() != "" }, func(s *Spec) { s.SearchTarget = noSearch }},
+	permission.TaskManage: {func(s Spec) bool { return s.Scheduling.Enabled }, func(s *Spec) { s.Scheduling.Enabled = false }},
+}
+
+// optionalFeature is a feature withoutPermission takes out of a session.
+type optionalFeature struct {
+	on   func(Spec) bool
+	drop func(*Spec)
 }

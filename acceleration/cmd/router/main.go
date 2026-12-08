@@ -2458,6 +2458,7 @@ func buildSessions(
 	options.Sandboxes = newSandboxes(settings, usageWriter, prices, keys, policies, logger)
 	options.SandboxLimits = policies
 	options.ResumeHistories = policies
+	options.PermissionsMode = settings.Permissions.Mode
 	return session.NewManager(options)
 }
 

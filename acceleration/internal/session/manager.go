@@ -22,6 +22,7 @@ import (
 	"github.com/GetStream/Vision-Agents/acceleration/internal/agent"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/audiofloor"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/auth"
+	"github.com/GetStream/Vision-Agents/acceleration/internal/config"
 	persistent "github.com/GetStream/Vision-Agents/acceleration/internal/conversation"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/decisionrouter"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/goroutine"
@@ -34,6 +35,7 @@ import (
 	"github.com/GetStream/Vision-Agents/acceleration/internal/memory"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/metered"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/node"
+	"github.com/GetStream/Vision-Agents/acceleration/internal/permission"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/phone"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/phone/outcome"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/policy"
@@ -191,6 +193,9 @@ type ManagerOptions struct {
 	// Zero is defaultDetachedGrace.
 	DetachedGrace time.Duration
 	Logger        *slog.Logger
+	// PermissionsMode is ROUTER_PERMISSIONS_MODE for the features of a session a device opened
+	// (Spec.OpenedByRequest). Empty is enforce.
+	PermissionsMode config.PermissionsMode
 }
 
 // defaultDetachedGrace is long enough to finish a connector login in another tab, or to leave
@@ -202,6 +207,9 @@ type Manager struct {
 	// forkReadLogs throttles the line a reopened fork whose parent's channel cannot be read
 	// logs, to once a minute per app: every reopen of its forks would say so.
 	forkReadLogs quota.Throttle
+	// wouldRefuseLogs throttles the line shadow logs for a session feature it would take out or
+	// refuse, to once a minute per app: every guest session of an app would say so.
+	wouldRefuseLogs quota.Throttle
 
 	// hookPins are the apps hooks came from, by the call or channel they named.
 	hookPinsMu sync.Mutex
@@ -482,6 +490,11 @@ func (m *Manager) Create(ctx context.Context, spec Spec) (_ *Session, failure er
 	}
 	spec.Attribution.UsageCategories = categories
 	spec.Attribution.SessionID = spec.ID
+	// Checked here, on the merged spec, so a feature the agent config or a parent session turns on
+	// counts as much as one the device asked for.
+	if err := m.checkPermissions(ctx, &spec); err != nil {
+		return nil, err
+	}
 	// Refuse unsupported voice modes before opening a call or persistent resource.
 	if spec.Native() && m.options.STS == nil {
 		return nil, stack.Wrap(notConfigured(errors.New("session: this deployment routes no speech-to-speech model")))
@@ -3056,6 +3069,47 @@ func threadShaped(folded string) bool {
 	rest, _ := strings.CutPrefix(folded, persistent.ThreadChannelPrefix)
 	_, err := uuid.Parse(rest)
 	return err == nil && len(rest) == 36
+}
+
+// checkPermissions takes out of spec the features withoutPermission lists that it has and its
+// caller has no permission for, and refuses the ones requiredPermissions lists. Only a session a
+// device's request opened is checked. In shadow it takes out and refuses nothing, and logs and
+// counts what enforce would have.
+func (m *Manager) checkPermissions(ctx context.Context, spec *Spec) error {
+	mode := m.options.PermissionsMode
+	if !spec.OpenedByRequest || !endUserKind(*spec) || mode == config.PermissionsOff {
+		return nil
+	}
+	set := permission.For(spec.CallerKind, spec.Caller)
+	var dropped []permission.Name
+	for name, feature := range withoutPermission {
+		if set.Can(name) || !feature.on(*spec) {
+			continue
+		}
+		dropped = append(dropped, name)
+		if mode != config.PermissionsShadow {
+			feature.drop(spec)
+		}
+	}
+	missing := set.Missing(spec.requiredPermissions())
+	if mode != config.PermissionsShadow {
+		if missing != nil {
+			return stack.Wrap(&permission.DeniedError{Missing: missing})
+		}
+		return nil
+	}
+	if dropped == nil && missing == nil {
+		return nil
+	}
+	slices.Sort(dropped)
+	for _, name := range slices.Concat(dropped, missing) {
+		permission.WouldRefuse.WithLabelValues("session", string(set.Line()), string(name)).Inc()
+	}
+	if m.wouldRefuseLogs.Due(spec.CustomerID, time.Minute) {
+		m.logger.InfoContext(ctx, "would refuse a device a session feature", "app_id", spec.CustomerID,
+			"session", spec.ID, "kind", set.Line(), "missing", missing, "dropped", dropped)
+	}
+	return nil
 }
 
 // endUserKind reports whether spec was opened by an end user's device rather than the customer's

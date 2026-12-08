@@ -170,6 +170,7 @@ func (s *Server) forkSession(ctx context.Context, request *forkSessionRequest) (
 		spec.Tools = nil
 	}
 	spec.CallerKind = KindFrom(ctx)
+	spec.OpenedByRequest = true
 	if body.Messages == nil || *body.Messages {
 		spec.Documents = s.forkedDocuments(ctx, parent, value(body.ResponseId), spec.Caller.UserID)
 	}
@@ -626,6 +627,9 @@ type resumed struct {
 	toolTimeoutMs *int
 	// tools replaces the caller's declared tools when not nil, an empty list with none.
 	tools *[]harness.Tool
+	// byRouter is a conversation the router carries on itself, for a scheduled task's run: no
+	// device asked, so it is not checked against its caller's permissions (Spec.OpenedByRequest).
+	byRouter bool
 }
 
 // over writes r onto the spec of a conversation being carried on.
@@ -706,6 +710,7 @@ func (s *Server) carryOn(ctx context.Context, id string, refuse func(error) erro
 	spec.Greeting = ""
 	spec.Caller = CallerFrom(ctx)
 	spec.CallerKind = KindFrom(ctx)
+	spec.OpenedByRequest = !over.byRouter
 	over.over(&spec)
 
 	reopened, err := s.sessions.Create(ctx, spec)

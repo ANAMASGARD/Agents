@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/GetStream/Vision-Agents/acceleration/internal/api/apierr"
@@ -14,6 +15,7 @@ import (
 	"github.com/GetStream/Vision-Agents/acceleration/internal/config"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/errcode"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/permission"
+	"github.com/GetStream/Vision-Agents/acceleration/internal/session"
 )
 
 // PermissionsSuite is about what the kind of an end user's device lets it call, with
@@ -24,6 +26,11 @@ type PermissionsSuite struct {
 
 func TestPermissionsSuite(t *testing.T) {
 	runSuite(t, new(PermissionsSuite))
+}
+
+func (s *PermissionsSuite) SetupSuite() {
+	s.sessionSearch = true
+	s.RouterSuite.SetupSuite()
 }
 
 func (s *PermissionsSuite) SetupTest() {
@@ -113,6 +120,85 @@ func (s *PermissionsSuite) TestAGuestIsRefusedTheVoiceSocketBeforeTheUpgrade() {
 	s.Contains(answered.Error.Message, `"session.voice"`)
 }
 
+// A guest has no session.voice: without the session check it would open a voice session, whose
+// speech the app pays for by the minute. A text session it may still open.
+func (s *PermissionsSuite) TestAGuestIsRefusedVoiceAndKeepsText() {
+	status, code, message := s.refusedWith(s.guestClient, http.MethodPost, "/v1/agents/sessions",
+		CreateSessionRequest{StartVoice: pointerTo(true)})
+
+	s.Equal(http.StatusForbidden, status)
+	s.Equal(errcode.PermissionDenied, code)
+	s.Contains(message, `"session.voice"`)
+	s.guestClient.createSession(CreateSessionRequest{})
+}
+
+// A guest has no session.memory: without the check its session would recall and store memories
+// under its user.
+func (s *PermissionsSuite) TestAGuestIsRefusedMemory() {
+	status, code, message := s.refusedWith(s.guestClient, http.MethodPost, "/v1/agents/sessions",
+		CreateSessionRequest{Memory: &SessionMemory{Enabled: true}})
+
+	s.Equal(http.StatusForbidden, status)
+	s.Equal(errcode.PermissionDenied, code)
+	s.Contains(message, `"session.memory"`)
+}
+
+// A fork is opened by the device's request as createSession is: unchecked, a guest would get an
+// incognito session by forking its own. Its parent is stopped, so the fork is built from the
+// parent's row, not from a spec that was checked already.
+func (s *PermissionsSuite) TestAGuestsForkIsChecked() {
+	opened := s.guestClient.createSession(CreateSessionRequest{})
+	s.guestClient.stopSession(opened.Id)
+
+	status, code, message := s.refusedWith(s.guestClient, http.MethodPost, "/v1/agents/sessions/"+opened.Id+"/fork",
+		ForkSessionRequest{Incognito: pointerTo(true)})
+
+	s.Equal(http.StatusForbidden, status)
+	s.Equal(errcode.PermissionDenied, code)
+	s.Contains(message, `"session.incognito"`)
+}
+
+// A resume carries an ended conversation on with the tools the device sends: unchecked, a guest
+// would give the model tools it may not declare.
+func (s *PermissionsSuite) TestAGuestsResumeIsChecked() {
+	opened := s.guestClient.createSession(CreateSessionRequest{})
+	s.guestClient.stopSession(opened.Id)
+	executor := SessionToolExecutorClient
+
+	status, code, message := s.refusedWith(s.guestClient, http.MethodPost, "/v1/agents/sessions/"+opened.Id+"/resume",
+		ResumeSessionRequest{Tools: &[]SessionTool{{Name: "lookup", Description: "looks it up", Executor: &executor}}})
+
+	s.Equal(http.StatusForbidden, status)
+	s.Equal(errcode.PermissionDenied, code)
+	s.Contains(message, `"session.tools"`)
+}
+
+// Search and the scheduling tools are on in the agent config, not asked for by the device, so a
+// guest's session opens without them rather than being refused. A signed-in user keeps both: a
+// drop for every caller would take them from everyone.
+func (s *PermissionsSuite) TestAGuestSessionHasNoSearchOrScheduling() {
+	configID := s.schedulingConfig()
+
+	guests := s.heldSession(s.guestClient.createSession(CreateSessionRequest{ConfigId: &configID}).Id)
+	users := s.heldSession(s.data.createUser().createSession(CreateSessionRequest{ConfigId: &configID}).Id)
+
+	s.NotContains(guests.Tools(), "search")
+	s.NotContains(guests.Tools(), "schedule_task")
+	s.False(guests.Spec().Scheduling.Enabled, "the scheduling tools would be offered to the guest")
+	s.Contains(users.Tools(), "search")
+	s.Contains(users.Tools(), "schedule_task")
+}
+
+// The backend opening a voice session for a user is the backend: a check that read the user it
+// names as a device would refuse it.
+func (s *PermissionsSuite) TestTheBackendSessionIsNotChecked() {
+	guest := s.data.createGuest()
+
+	s.serverClient.actingFor(guest).createSession(CreateSessionRequest{
+		StartVoice: pointerTo(true), Memory: &SessionMemory{Enabled: true, UserId: &guest.userID},
+	})
+}
+
 // ShadowPermissionsSuite is the permissions suite's router with ROUTER_PERMISSIONS_MODE=shadow.
 type ShadowPermissionsSuite struct {
 	RouterSuite
@@ -124,6 +210,7 @@ func TestShadowPermissionsSuite(t *testing.T) {
 
 func (s *ShadowPermissionsSuite) SetupSuite() {
 	s.permissionsMode = config.PermissionsShadow
+	s.sessionSearch = true
 	s.RouterSuite.SetupSuite()
 }
 
@@ -153,4 +240,57 @@ func (s *ShadowPermissionsSuite) TestARouterMintedGuestIsCountedAsAGuest() {
 	s.NotEqual(http.StatusForbidden, device.do(http.MethodPost, "/v1/search", SearchRequest{Query: "anything"}, nil))
 
 	s.Equal(1.0, testutil.ToFloat64(counted)-before)
+}
+
+// Shadow takes nothing out of a guest's session and refuses it nothing, and still counts each
+// feature enforce would have taken out or refused.
+func (s *ShadowPermissionsSuite) TestShadowDropsNothing() {
+	configID := s.schedulingConfig()
+	counted := func(name permission.Name) prometheus.Counter {
+		return permission.WouldRefuse.WithLabelValues("session", string(auth.KindGuest), string(name))
+	}
+	searches, schedules, voices := testutil.ToFloat64(counted(permission.SearchRun)),
+		testutil.ToFloat64(counted(permission.TaskManage)), testutil.ToFloat64(counted(permission.SessionVoice))
+
+	guests := s.heldSession(s.guestClient.createSession(CreateSessionRequest{ConfigId: &configID}).Id)
+	s.guestClient.createSession(CreateSessionRequest{ConfigId: &configID, StartVoice: pointerTo(true)})
+
+	s.Contains(guests.Tools(), "search")
+	s.True(guests.Spec().Scheduling.Enabled)
+	s.Equal(2.0, testutil.ToFloat64(counted(permission.SearchRun))-searches)
+	s.Equal(2.0, testutil.ToFloat64(counted(permission.TaskManage))-schedules)
+	s.Equal(1.0, testutil.ToFloat64(counted(permission.SessionVoice))-voices)
+}
+
+// A feature the agent config never turned on is not one enforce would take out: counted anyway,
+// shadow would show every guest session losing scheduling.
+func (s *ShadowPermissionsSuite) TestShadowCountsOnlyFeaturesTheSessionHas() {
+	var created AgentConfig
+	s.Require().Equal(http.StatusCreated, s.serverClient.do(http.MethodPost, "/v1/agents/configs",
+		AgentConfigRequest{Name: "agent-" + s.utils.uuid()}, &created))
+	counted := func(name permission.Name) prometheus.Counter {
+		return permission.WouldRefuse.WithLabelValues("session", string(auth.KindGuest), string(name))
+	}
+	searches, schedules := testutil.ToFloat64(counted(permission.SearchRun)), testutil.ToFloat64(counted(permission.TaskManage))
+
+	s.guestClient.createSession(CreateSessionRequest{ConfigId: &created.Id})
+
+	s.Equal(1.0, testutil.ToFloat64(counted(permission.SearchRun))-searches)
+	s.Equal(0.0, testutil.ToFloat64(counted(permission.TaskManage))-schedules)
+}
+
+// schedulingConfig is an agent config with the scheduling tools on, and search on by default.
+func (s *RouterSuite) schedulingConfig() string {
+	var created AgentConfig
+	s.Require().Equal(http.StatusCreated, s.serverClient.do(http.MethodPost, "/v1/agents/configs", AgentConfigRequest{
+		Name: "agent-" + s.utils.uuid(), Scheduling: &AgentScheduling{Enabled: pointerTo(true)},
+	}, &created))
+	return created.Id
+}
+
+// heldSession is the session the suite's router holds under id.
+func (s *RouterSuite) heldSession(id string) *session.Session {
+	held, ok := s.manager.Get(id, session.Owner{CustomerID: s.customerID(), Kind: auth.KindServer})
+	s.Require().True(ok, "session %s is held here", id)
+	return held
 }

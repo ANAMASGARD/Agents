@@ -16,6 +16,7 @@ import (
 
 	"github.com/GetStream/Vision-Agents/acceleration/internal/agent"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/auth"
+	"github.com/GetStream/Vision-Agents/acceleration/internal/config"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/connectors/core"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/llm"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/llm/llmtest"
@@ -125,7 +126,7 @@ func (s *ChildConversationSuite) SetupTest() {
 	s.Require().NoError(err)
 	s.T().Cleanup(reasoner.Close)
 	manager, err := NewManager(ManagerOptions{
-		LLM: reasoner, Store: s.store, Logger: logger,
+		LLM: reasoner, Store: s.store, Logger: logger, PermissionsMode: config.PermissionsEnforce,
 		Connectors: Connectors{Registry: s.registry, Transports: transports},
 		Sandboxes:  metered.NewSandboxes(metered.SandboxesOptions{Logger: logger}),
 		Edge: func(context.Context, Spec, streamapp.Bound, *slog.Logger) (agent.Edge, error) {
@@ -173,6 +174,23 @@ func (s *ChildConversationSuite) handsOff(shape func(*Spec)) probed {
 	asked, ok := s.model.child()
 	s.Require().True(ok, "the child was never asked anything")
 	return asked
+}
+
+// TestARouterOpenedSessionForAGuestIsNotChecked: a child's run is a session the router opens for
+// the guest whose session handed it work. It is incognito, which a guest may not ask for, and it is
+// not refused: the app's config chose it, and no device asked for it.
+func (s *ChildConversationSuite) TestARouterOpenedSessionForAGuestIsNotChecked() {
+	s.child = store.AgentConfig{CustomerID: s.customerID, Name: "kid-" + uuid.NewString(), Mode: store.AgentModeText,
+		Models: store.AgentModels{LLM: "en-low-latency"}}
+	s.Require().NoError(s.store.AgentConfigs.Insert(s.ctx, &s.child))
+	s.model.childID = s.child.ID
+
+	asked := s.handsOff(func(spec *Spec) {
+		spec.Caller, spec.CallerKind, spec.OpenedByRequest = routing.Caller{UserID: "guest-1"}, auth.KindGuest, true
+	})
+
+	s.Equal(auth.KindGuest, asked.child.CallerKind)
+	s.True(asked.child.Incognito)
 }
 
 // TestAChildOfABackendOpenedThreadUsesNoOnesConnection: a backend opens a thread for one of its
