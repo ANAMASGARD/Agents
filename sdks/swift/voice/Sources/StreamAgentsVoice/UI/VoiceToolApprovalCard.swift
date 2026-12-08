@@ -2,30 +2,26 @@
 // Copyright © 2026 Stream.io Inc. All rights reserved.
 //
 
+import StreamAgentsCore
 import StreamCore
 import SwiftUI
 
-/// A tool call's question: what it asks, the agent's reason and what allowing it shares, and
-/// buttons to allow or decline it, with whether the answer is on its way or could not be sent.
+/// Tool approval card displayed inside ``VoiceView`` when a tool call asks for permission.
 @available(iOS 15.0, macOS 12.0, *)
-public struct AIToolApprovalCard: View {
-    var approval: ToolApproval
-    var font: Font?
-    var decide: @MainActor @Sendable (Bool) -> Void
+public struct VoiceToolApprovalCard: View {
+    public var approval: ToolApproval
+    public var onDecide: @MainActor @Sendable (_ allowed: Bool) -> Void
 
     @Injected(\.aiAppearance.colors) private var colors
     @Injected(\.aiAppearance.fonts) private var fonts
     @Injected(\.aiAppearance.tokens.layout) private var layout
 
-    /// - Parameter font: The font of the question, `AIAppearance.fonts.messagePart` by default.
     public init(
         approval: ToolApproval,
-        font: Font? = nil,
-        decide: @escaping @MainActor @Sendable (_ allowed: Bool) -> Void
+        onDecide: @escaping @MainActor @Sendable (_ allowed: Bool) -> Void
     ) {
         self.approval = approval
-        self.font = font
-        self.decide = decide
+        self.onDecide = onDecide
     }
 
     public var body: some View {
@@ -42,9 +38,9 @@ public struct AIToolApprovalCard: View {
                 }
             }
             HStack(spacing: layout.spacingXs) {
-                Button(approval.allowTitle) { decide(true) }
+                Button(approval.allowTitle) { onDecide(true) }
                     .buttonStyle(.borderedProminent)
-                Button(approval.declineTitle) { decide(false) }
+                Button(approval.declineTitle) { onDecide(false) }
                     .buttonStyle(.bordered)
                 if approval.isSending {
                     ProgressView().controlSize(.small)
@@ -54,12 +50,12 @@ public struct AIToolApprovalCard: View {
             .tint(Color(colors.toolApprovalAccent))
             .disabled(approval.isSending)
             if approval.failed {
-                Text(L10n.ToolApproval.notSent)
+                Text(AIAppearance.localizationProvider("tool_approval.error.not_sent", "Localizable"))
                     .font(fonts.toolApprovalFailure)
                     .foregroundStyle(Color(colors.toolApprovalFailure))
             }
         }
-        .font(font ?? fonts.messagePart)
+        .font(fonts.messagePart)
         .padding(layout.spacingSm)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(colors.toolApprovalBackground), in: RoundedRectangle(cornerRadius: layout.radiusLg, style: .continuous))
@@ -67,8 +63,7 @@ public struct AIToolApprovalCard: View {
         .accessibilityElement(children: .contain)
     }
 
-    /// The agent's reason, as a sentence, then what allowing it shares.
-    static func lines(of approval: ToolApproval) -> [String] {
+    private static func lines(of approval: ToolApproval) -> [String] {
         var lines: [String] = []
         if let reason = approval.reason?.trimmingCharacters(in: .whitespacesAndNewlines), let first = reason.first {
             let sentence = first.uppercased() + reason.dropFirst()
