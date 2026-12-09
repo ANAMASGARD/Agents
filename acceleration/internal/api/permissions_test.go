@@ -584,6 +584,26 @@ func (s *PermissionsSuite) TestAGuestCarryingOnABackendOpenedSessionKeepsItsFeat
 	s.True(carried.Spec().Scheduling.Enabled)
 }
 
+// The agent config is the app's choice, and a guest cannot change it, so a guest that resumes a backend's session from its
+// row keeps what the config turned on after the backend opened it. A new guest session on that config goes without it.
+func (s *PermissionsSuite) TestAGuestResumingABackendOpenedSessionKeepsWhatTheConfigTurnedOnLater() {
+	var plain AgentConfig
+	s.Require().Equal(http.StatusCreated, s.serverClient.do(http.MethodPost, "/v1/agents/configs",
+		AgentConfigRequest{Name: "agent-" + s.utils.uuid()}, &plain))
+	configID, guest := plain.Id, s.data.createGuest()
+	acting := s.serverClient.actingFor(guest)
+	opened := acting.createSession(CreateSessionRequest{ConfigId: &configID})
+	acting.stopSession(opened.Id)
+	s.Require().Equal(http.StatusOK, s.serverClient.do(http.MethodPatch, "/v1/agents/configs/"+configID,
+		AgentConfigPatch{Scheduling: &AgentScheduling{Enabled: pointerTo(true)}}, nil))
+
+	status, payload := guest.call(http.MethodPost, "/v1/agents/sessions/"+opened.Id+"/resume", ResumeSessionRequest{})
+
+	s.Require().Equal(http.StatusOK, status, string(payload))
+	s.True(s.heldSession(opened.Id).Spec().Scheduling.Enabled)
+	s.False(s.heldSession(guest.createSession(CreateSessionRequest{ConfigId: &configID}).Id).Spec().Scheduling.Enabled)
+}
+
 // What a carry-on of a backend's session adds is what the guest asks for. Without the check, a guest could give the
 // model tools by resuming a session its backend opened.
 func (s *PermissionsSuite) TestAGuestCarryingOnABackendOpenedSessionIsCheckedForWhatItAdds() {
@@ -1084,6 +1104,23 @@ func (s *ShadowPermissionsSuite) TestOffRefusesNothingInAnAppListedForEnforce() 
 	events := s.guestClient.opens("/v1/agents/sessions/" + s.guestClient.createSession(CreateSessionRequest{}).Id + "/events")
 	s.Require().NoError(events.WriteJSON(map[string]any{"type": "tool_approval", "tool_call_id": "call-1", "allowed": true}))
 	s.Equal("call-1", s.await(events, "tool_approval_ignored")["tool_call_id"])
+}
+
+// Off stops the permission refusals only. On a node without a store, a token of kind authenticated with a minted
+// guest's id still names a guest: taking it for a signed-in user would give a guest everything a signed-in user gets.
+func (s *ShadowPermissionsSuite) TestOffLeavesAMintedGuestOfANodeWithoutAStoreAGuest() {
+	s.permissionsMode = config.PermissionsOff
+	other, _, sessions := s.otherNodeServingFrom(nil, nil, s.sealer, slog.New(slog.DiscardHandler))
+	s.permissionsMode = config.PermissionsShadow
+	var minted GuestUser
+	s.Require().Equal(http.StatusCreated, s.anonymousClient.on(other).do(http.MethodPost, "/v1/agents/guests", nil, &minted))
+	device := s.signedIn(auth.KindAuthenticated, minted.Id, user).on(other)
+
+	s.Equal(http.StatusOK, device.do(http.MethodPost, "/v1/search", SearchRequest{Query: "anything"}, nil))
+	opened := device.createSession(CreateSessionRequest{})
+	held, ok := sessions.Get(opened.Id, session.Owner{CustomerID: s.customerID(), Kind: auth.KindServer})
+	s.Require().True(ok, "session %s is held on the other node", opened.Id)
+	s.True(held.Spec().Caller.Guest)
 }
 
 // ShadowCountsSuite is a router in shadow that routes no search. It runs before the parallel
