@@ -1369,6 +1369,21 @@ func (s *Session) Report(err error, context string) {
 	s.events.Publish(agent.Error{Err: err, Context: context})
 }
 
+// ReportTo sends a failure only to the watcher that reads watching, so a watcher that waits for its own reply does not see it.
+// The failure has no cursor and is not in the agent log, so a watcher that resumes does not get it again.
+// It logs the failure as Report does.
+func (s *Session) ReportTo(watching <-chan Event, err error, context string) {
+	s.logger.Warn("a failure reported to the session's watchers", "session", s.id, "context", context, "error", err)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, attached := range s.watchers {
+		if attached.events == watching {
+			attached.send(agent.Error{Err: err, Context: context})
+			return
+		}
+	}
+}
+
 // IgnoreApproval tells the watchers a tool_approval reached no call, naming the ids it sent so
 // its sender can tell which of its answers it is.
 func (s *Session) IgnoreApproval(id, commandID, turnID string, reason error) {

@@ -244,11 +244,9 @@ func (s *PermissionsSuite) TestASignedInUsersToolApprovalOnTheEventsSocketIsAnsw
 // session but not write to it would start a turn through the socket.
 func (s *PermissionsSuite) TestARespondFrameNeedsThePermissionsOfCreateResponse() {
 	opened := s.client.createSession(CreateSessionRequest{})
-	events := s.client.opens("/v1/agents/sessions/" + opened.Id + "/events")
 
-	s.applyAsAReader(opened.Id, watcherCommand{Type: "respond", Text: "hello"})
+	refused := s.refusedTo(s.applyAsAReader(opened.Id, watcherCommand{Type: "respond", Text: "hello"}))
 
-	refused := s.await(events, "error")
 	s.Equal(errcode.PermissionDenied, refused["code"])
 	s.Equal("llm", refused["context"], "a client stops waiting for the reply")
 	s.Contains(refused["error"], `"turn.create"`)
@@ -263,14 +261,14 @@ func (s *PermissionsSuite) TestAnInterruptFrameNeedsThePermissionsOfCreateRespon
 	command := s.utils.uuid()
 	s.Require().Equal(http.StatusOK, s.serverClient.do(http.MethodPost, "/v1/agents/sessions/"+opened.Id+"/respond",
 		RespondRequest{RequestId: &command, Text: "First question"}, nil))
-	events := s.serverClient.opens("/v1/agents/sessions/" + opened.Id + "/events")
 
-	s.applyAsAReader(opened.Id, watcherCommand{Type: "interrupt", CommandID: command})
-	s.applyAsAReader(opened.Id, watcherCommand{Type: "interrupt"})
+	stopsTheCommand := s.refusedTo(s.applyAsAReader(opened.Id, watcherCommand{Type: "interrupt", CommandID: command}))
+	stopsTheReply := s.refusedTo(s.applyAsAReader(opened.Id, watcherCommand{Type: "interrupt"}))
 
-	refused := s.await(events, "error")
-	s.Equal(errcode.PermissionDenied, refused["code"])
-	s.Contains(refused["error"], `"turn.create"`)
+	for _, refused := range []map[string]any{stopsTheCommand, stopsTheReply} {
+		s.Equal(errcode.PermissionDenied, refused["code"])
+		s.Contains(refused["error"], `"turn.create"`)
+	}
 	var receipt CommandReceipt
 	s.Require().Equal(http.StatusOK, s.serverClient.do(http.MethodGet,
 		"/v1/agents/sessions/"+opened.Id+"/commands/"+url.PathEscape(command), nil, &receipt))
@@ -281,13 +279,16 @@ func (s *PermissionsSuite) TestAnInterruptFrameNeedsThePermissionsOfCreateRespon
 // through the socket.
 func (s *PermissionsSuite) TestACloseFrameNeedsThePermissionsOfStopSession() {
 	opened := s.client.createSession(CreateSessionRequest{})
-	events := s.client.opens("/v1/agents/sessions/" + opened.Id + "/events")
 
-	s.applyAsAReader(opened.Id, watcherCommand{Type: "close"})
+	refused := s.refusedTo(s.applyAsAReader(opened.Id, watcherCommand{Type: "close"}))
 
-	refused := s.await(events, "error")
 	s.Equal(errcode.PermissionDenied, refused["code"])
 	s.Contains(refused["error"], `"session.stop"`)
+}
+
+// A refused frame is answered only to the socket that sent it. The backend's socket must not read it as the failure of its own reply, and a reconnect must not get it again.
+func (s *PermissionsSuite) TestARefusedFrameIsAnsweredOnlyToTheSocketThatSentIt() {
+	s.refusedOnlyToTheSender(s.guestClient)
 }
 
 // The control: a guest has turn.create, so a check that refused every frame but tool_approval
@@ -847,11 +848,10 @@ func (s *ShadowPermissionsSuite) enforcingApps(apps ...string) {
 func (s *ShadowPermissionsSuite) TestAFrameIsRefusedInAnAppListedForEnforce() {
 	s.enforcingTheApp()
 	opened := s.serverClient.createSession(offTheRecord())
-	events := s.serverClient.opens("/v1/agents/sessions/" + opened.Id + "/events")
 
-	s.applyAsAReader(opened.Id, watcherCommand{Type: "respond", Text: "hello"})
+	refused := s.refusedTo(s.applyAsAReader(opened.Id, watcherCommand{Type: "respond", Text: "hello"}))
 
-	s.Equal(errcode.PermissionDenied, s.await(events, "error")["code"])
+	s.Equal(errcode.PermissionDenied, refused["code"])
 }
 
 // The router checks an operation in the mode of the caller's app. With a wrong app id, a guest in a
@@ -909,8 +909,12 @@ func (s *ShadowPermissionsSuite) TestARefusedCloseFrameIsNotTheCallersClose() {
 	s.Require().NoError(err)
 	var closing atomic.Bool
 
-	s.router.applyCommand(s.T().Context(), opened, session.Seat{Owner: owner},
-		routing.Caller{UserID: userID}, watcherCommand{Type: "close"}, &closing)
+	seat := session.Seat{Owner: owner}
+	watching, detach := opened.WatchAs(seat)
+	defer detach()
+
+	s.router.applyCommand(s.T().Context(), opened, seat, watching, routing.Caller{UserID: userID},
+		watcherCommand{Type: "close"}, &closing)
 
 	s.False(closing.Load())
 	_, held := s.router.sessions.Get(opened.ID(), owner)
@@ -1171,12 +1175,65 @@ func offTheRecord() CreateSessionRequest {
 // so it stands in for one in the tests of the frames that write.
 const readerKind auth.Kind = "reader"
 
-// applyAsAReader applies command to the session id as the frame of a reader's socket would be.
-func (s *RouterSuite) applyAsAReader(id string, command watcherCommand) {
+// applyAsAReader applies command to the session id as a reader's socket would, and returns the channel
+// that its watcher is sent events on.
+func (s *RouterSuite) applyAsAReader(id string, command watcherCommand) <-chan session.Event {
+	held := s.heldSession(id)
 	owner := session.Owner{CustomerID: s.customerID(), UserID: s.utils.uuid(), Kind: readerKind}
+	seat := session.Seat{Owner: owner}
+	watching, detach := held.WatchAs(seat)
+	s.T().Cleanup(detach)
 	var closing atomic.Bool
-	s.router.applyCommand(s.T().Context(), s.heldSession(id), session.Seat{Owner: owner},
-		routing.Caller{UserID: owner.UserID}, command, &closing)
+	s.router.applyCommand(s.T().Context(), held, seat, watching, routing.Caller{UserID: owner.UserID}, command, &closing)
+	return watching
+}
+
+// refusedOnlyToTheSender opens a session that the backend runs for the guest, with one socket for each.
+// The guest sends a tool_approval, which its kind may not send, and the backend then sends a respond.
+// The backend's socket, a second socket of the same guest and a guest that reconnects from before the
+// refusal must read the reply with no error before it. The guest client decides which node holds the
+// guest's socket.
+func (s *RouterSuite) refusedOnlyToTheSender(guest *testClient) {
+	opened := s.serverClient.actingFor(s.guestClient).createSession(offTheRecord())
+	backend := s.serverClient.opens("/v1/agents/sessions/" + opened.Id + "/events")
+	sender := guest.opens("/v1/agents/sessions/" + opened.Id + "/events?resumable=true")
+	from, _ := s.await(sender, "resumed")["cursor"].(string)
+	s.Require().NotEmpty(from)
+	sameGuest := guest.opens("/v1/agents/sessions/" + opened.Id + "/events?resumable=true")
+	s.await(sameGuest, "resumed")
+
+	s.Require().NoError(sender.WriteJSON(map[string]any{"type": "tool_approval", "tool_call_id": "call-1", "allowed": true}))
+	refused := s.await(sender, "error")
+	s.Require().NoError(backend.WriteJSON(map[string]any{"type": "respond", "text": "hello"}))
+
+	s.Equal(errcode.PermissionDenied, refused["code"])
+	s.NotContains(refused, "cursor", "the refusal is kept for a reconnect")
+	s.awaitWithoutError(backend, "responded")
+	s.awaitWithoutError(sameGuest, "responded")
+	reconnected := guest.opens("/v1/agents/sessions/" + opened.Id + "/events?cursor=" + url.QueryEscape(from))
+	s.awaitWithoutError(reconnected, "responded")
+}
+
+// refusedTo waits for the error a watcher is sent, read as its socket would read it.
+func (s *RouterSuite) refusedTo(watching <-chan session.Event) map[string]any {
+	deadline := time.After(settleFor)
+	for {
+		select {
+		case event, open := <-watching:
+			s.Require().True(open, "the watcher was closed before an error arrived")
+			rendered, ok := toSessionFrame(event)
+			if !ok || rendered["type"] != "error" {
+				continue
+			}
+			encoded, err := json.Marshal(rendered)
+			s.Require().NoError(err)
+			var refused map[string]any
+			s.Require().NoError(json.Unmarshal(encoded, &refused))
+			return refused
+		case <-deadline:
+			s.Require().FailNow("no error arrived")
+		}
+	}
 }
 
 // heldSession is the session the suite's router holds under id.
