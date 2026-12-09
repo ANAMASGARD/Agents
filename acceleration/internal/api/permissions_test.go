@@ -24,6 +24,7 @@ import (
 	"github.com/GetStream/Vision-Agents/acceleration/internal/config"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/errcode"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/permission"
+	"github.com/GetStream/Vision-Agents/acceleration/internal/quota"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/routing"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/session"
 	"github.com/GetStream/Vision-Agents/acceleration/internal/store"
@@ -33,6 +34,7 @@ import (
 // ROUTER_PERMISSIONS_MODE=enforce.
 type PermissionsSuite struct {
 	RouterSuite
+	logged *lockedLog
 }
 
 func TestPermissionsSuite(t *testing.T) {
@@ -41,6 +43,8 @@ func TestPermissionsSuite(t *testing.T) {
 
 func (s *PermissionsSuite) SetupSuite() {
 	s.sessionSearch = true
+	s.logged = &lockedLog{}
+	s.logs = s.logged
 	s.RouterSuite.SetupSuite()
 }
 
@@ -953,6 +957,20 @@ func (s *ShadowPermissionsSuite) TestShadowDropsNothing() {
 	s.Equal(1.0, testutil.ToFloat64(counted(permission.CheckSessionRefuse, permission.SessionVoice))-voices)
 }
 
+// In shadow mode no feature is ever taken out of a session. When a guest or its backend continues a
+// session that ended in this process, the session keeps all of them.
+func (s *ShadowPermissionsSuite) TestShadowCarryOnsOfASessionEndedHereKeepTheConfigsFeatures() {
+	configID := s.schedulingConfig()
+	opened := s.guestClient.createSession(CreateSessionRequest{ConfigId: &configID})
+
+	for _, carrier := range []*testClient{s.guestClient, s.serverClient.actingFor(s.guestClient)} {
+		s.endHere(opened.Id)
+		s.Require().Equal(http.StatusOK, carrier.do(http.MethodPost, "/v1/agents/sessions/"+opened.Id+"/resume", ResumeSessionRequest{}, nil))
+		s.Contains(s.heldSession(opened.Id).Tools(), "search")
+		s.True(s.heldSession(opened.Id).Spec().Scheduling.Enabled)
+	}
+}
+
 // Shadow keeps the config's video in a guest's session, and counts it as the feature enforce would
 // take out.
 func (s *ShadowPermissionsSuite) TestShadowKeepsTheConfigsVideoAndCountsIt() {
@@ -1249,4 +1267,200 @@ func (s *RouterSuite) heldSession(id string) *session.Session {
 	held, ok := s.manager.Get(id, session.Owner{CustomerID: s.customerID(), Kind: auth.KindServer})
 	s.Require().True(ok, "session %s is held here", id)
 	return held
+}
+
+// A backend that continues a device's ended session gets the same features in both cases. When the
+// session was stopped through the API, the router reads it from the database. When it ended in this
+// process, the router still holds it in memory.
+func (s *PermissionsSuite) TestABackendCarryingOnADevicesSessionGetsTheSameFeaturesOnBothPaths() {
+	configID := s.schedulingConfig()
+	for name, device := range map[string]*testClient{"guest": s.guestClient, "anonymous": s.anonymousClient} {
+		backend := s.serverClient.actingFor(device)
+		fromRow := device.createSession(CreateSessionRequest{ConfigId: &configID})
+		device.stopSession(fromRow.Id)
+		fromMemory := device.createSession(CreateSessionRequest{ConfigId: &configID})
+		s.endHere(fromMemory.Id)
+
+		for _, id := range []string{fromRow.Id, fromMemory.Id} {
+			s.Require().Equal(http.StatusOK, backend.do(http.MethodPost, "/v1/agents/sessions/"+id+"/resume", ResumeSessionRequest{}, nil))
+			carried := s.heldSession(id)
+			s.Contains(carried.Tools(), "search", "%s %s", name, id)
+			s.True(carried.Spec().Scheduling.Enabled, "%s %s", name, id)
+		}
+	}
+}
+
+// A session with no agent config has the default search, and a guest's session loses it. A backend
+// that continues the session gets the search back in both cases, even though there is no config to read.
+func (s *PermissionsSuite) TestABackendCarryingOnAGuestsSessionOfNoConfigGetsTheSearchOnBothPaths() {
+	backend := s.serverClient.actingFor(s.guestClient)
+	fromRow := s.guestClient.createSession(CreateSessionRequest{})
+	s.guestClient.stopSession(fromRow.Id)
+	fromMemory := s.guestClient.createSession(CreateSessionRequest{})
+	s.endHere(fromMemory.Id)
+
+	for _, id := range []string{fromRow.Id, fromMemory.Id} {
+		s.Require().Equal(http.StatusOK, backend.do(http.MethodPost, "/v1/agents/sessions/"+id+"/resume", ResumeSessionRequest{}, nil))
+		s.Contains(s.heldSession(id).Tools(), "search", id)
+	}
+}
+
+// When the config of a guest's session was deleted, a backend can still continue the session that
+// ended here. There is no config to give back the features from, so it keeps the guest's features
+// and the router logs why, once a minute. The guest's own continue reads no config, so it logs nothing.
+func (s *PermissionsSuite) TestABackendContinuingAGuestsSessionOfADeletedConfigKeepsTheGuestsFeatures() {
+	configID := s.schedulingConfig()
+	backend := s.serverClient.actingFor(s.guestClient)
+	opened := s.guestClient.createSession(CreateSessionRequest{ConfigId: &configID})
+	s.Require().Equal(http.StatusNoContent, s.serverClient.do(http.MethodDelete, "/v1/agents/configs/"+configID, nil, nil))
+	s.forgetUnreadConfigLogs()
+	s.endHere(opened.Id)
+	s.Require().Equal(http.StatusOK, s.guestClient.do(http.MethodPost, "/v1/agents/sessions/"+opened.Id+"/resume", ResumeSessionRequest{}, nil))
+	s.Empty(unreadConfigLines(s.logged, opened.Id), "the guest's continue")
+
+	for range 2 {
+		s.endHere(opened.Id)
+		status, payload := backend.call(http.MethodPost, "/v1/agents/sessions/"+opened.Id+"/resume", ResumeSessionRequest{})
+
+		s.Require().Equal(http.StatusOK, status, string(payload))
+		s.NotContains(s.heldSession(opened.Id).Tools(), "search")
+		s.False(s.heldSession(opened.Id).Spec().Scheduling.Enabled)
+	}
+	s.Len(unreadConfigLines(s.logged, opened.Id), 1)
+}
+
+// forgetUnreadConfigLogs lets the next unread config log at once. The tests of the suite share
+// one app, so a line an earlier test logged would hold back the next one for a minute.
+func (s *PermissionsSuite) forgetUnreadConfigLogs() {
+	s.router.restoreLogs = quota.Throttle{}
+}
+
+// unreadConfigLines are the lines logged when the session id could not read its config for a backend.
+func unreadConfigLines(log *lockedLog, id string) []string {
+	var logged []string
+	for line := range strings.Lines(log.String()) {
+		if strings.Contains(line, "could not read a session's config, so its backend gets the features a device had") &&
+			strings.Contains(line, "session="+id+" ") {
+			logged = append(logged, line)
+		}
+	}
+	return logged
+}
+
+// Control: a device that continues its session is checked again in full. It reads no config, so it
+// still works when the config is gone.
+func (s *PermissionsSuite) TestAGuestCarryingOnItsSessionOfADeletedConfigIsLetIn() {
+	configID := s.schedulingConfig()
+	opened := s.guestClient.createSession(CreateSessionRequest{ConfigId: &configID})
+	s.endHere(opened.Id)
+	s.Require().Equal(http.StatusNoContent, s.serverClient.do(http.MethodDelete, "/v1/agents/configs/"+configID, nil, nil))
+
+	status, payload := s.guestClient.call(http.MethodPost, "/v1/agents/sessions/"+opened.Id+"/resume", ResumeSessionRequest{})
+
+	s.Equal(http.StatusOK, status, string(payload))
+	s.NotContains(s.heldSession(opened.Id).Tools(), "search")
+}
+
+// Control: nothing was taken out of a backend's own session. When the backend continues or forks it,
+// the router reads no config, so it still works when the config is gone and logs nothing.
+func (s *PermissionsSuite) TestABackendCarryingOnItsOwnSessionOfADeletedConfigIsLetIn() {
+	configID := s.schedulingConfig()
+	opened := s.serverClient.createSession(CreateSessionRequest{ConfigId: &configID})
+	s.endHere(opened.Id)
+	s.Require().Equal(http.StatusNoContent, s.serverClient.do(http.MethodDelete, "/v1/agents/configs/"+configID, nil, nil))
+	s.forgetUnreadConfigLogs()
+
+	status, payload := s.serverClient.call(http.MethodPost, "/v1/agents/sessions/"+opened.Id+"/resume", ResumeSessionRequest{})
+
+	s.Equal(http.StatusOK, status, string(payload))
+	s.Contains(s.heldSession(opened.Id).Tools(), "search")
+	s.Empty(unreadConfigLines(s.logged, opened.Id), "the continue")
+
+	s.endHere(opened.Id)
+	var forked Session
+	s.Require().Equal(http.StatusCreated, s.serverClient.do(http.MethodPost, "/v1/agents/sessions/"+opened.Id+"/fork", ForkSessionRequest{}, &forked))
+	s.Contains(s.heldSession(forked.Id).Tools(), "search")
+	s.Empty(unreadConfigLines(s.logged, opened.Id), "the fork")
+}
+
+// Control: a device that continues its own session that ended here still loses the features. When the
+// backend continued the session in between, the device does not get the backend's features.
+func (s *PermissionsSuite) TestADeviceCarryingOnItsSessionEndedHereStillLosesTheFeatures() {
+	configID := s.schedulingConfig()
+	for name, device := range map[string]*testClient{"guest": s.guestClient, "anonymous": s.anonymousClient} {
+		opened := device.createSession(CreateSessionRequest{ConfigId: &configID})
+		s.endHere(opened.Id)
+		s.Require().Equal(http.StatusOK, device.do(http.MethodPost, "/v1/agents/sessions/"+opened.Id+"/resume", ResumeSessionRequest{}, nil))
+		s.NotContains(s.heldSession(opened.Id).Tools(), "search", name)
+		s.False(s.heldSession(opened.Id).Spec().Scheduling.Enabled, name)
+
+		s.endHere(opened.Id)
+		s.Require().Equal(http.StatusOK, s.serverClient.actingFor(device).do(http.MethodPost, "/v1/agents/sessions/"+opened.Id+"/resume", ResumeSessionRequest{}, nil))
+		s.Contains(s.heldSession(opened.Id).Tools(), "search", name)
+
+		s.endHere(opened.Id)
+		s.Require().Equal(http.StatusOK, device.do(http.MethodPost, "/v1/agents/sessions/"+opened.Id+"/resume", ResumeSessionRequest{}, nil))
+		s.NotContains(s.heldSession(opened.Id).Tools(), "search", name+" after the backend")
+		s.False(s.heldSession(opened.Id).Spec().Scheduling.Enabled, name+" after the backend")
+	}
+}
+
+// A backend that continues a guest's session gets the config's video as the config has it now. When
+// the guest continues the session after that, the video is still the config's, so it is taken out
+// again and not refused as one the guest asked for.
+func (s *PermissionsSuite) TestAGuestContinuingAfterItsBackendGotAnEditedVideoBackIsLetIn() {
+	configID := s.videoConfig()
+	opened := s.guestClient.createSession(CreateSessionRequest{ConfigId: &configID})
+	s.endHere(opened.Id)
+	s.Require().Equal(http.StatusOK, s.serverClient.do(http.MethodPatch, "/v1/agents/configs/"+configID,
+		map[string]any{"video": map[string]any{"source": "screen"}}, nil))
+
+	s.Require().Equal(http.StatusOK, s.serverClient.actingFor(s.guestClient).do(http.MethodPost,
+		"/v1/agents/sessions/"+opened.Id+"/resume", ResumeSessionRequest{}, nil))
+	s.Equal("screen", s.heldSession(opened.Id).Spec().VideoSource)
+	s.endHere(opened.Id)
+	status, payload := s.guestClient.call(http.MethodPost, "/v1/agents/sessions/"+opened.Id+"/resume", ResumeSessionRequest{})
+
+	s.Require().Equal(http.StatusOK, status, string(payload))
+	s.Empty(s.heldSession(opened.Id).Spec().VideoSource)
+}
+
+// A backend that forks a guest's session gets the config's features, whether this process still
+// holds the session or the fork is made from its row. The guest's own fork still loses them.
+func (s *PermissionsSuite) TestABackendForkingAGuestsSessionGetsTheSameFeaturesOnBothPaths() {
+	configID := s.schedulingConfig()
+	fromRow := s.guestClient.createSession(CreateSessionRequest{ConfigId: &configID})
+	s.guestClient.stopSession(fromRow.Id)
+	fromMemory := s.guestClient.createSession(CreateSessionRequest{ConfigId: &configID})
+	s.endHere(fromMemory.Id)
+
+	for _, id := range []string{fromRow.Id, fromMemory.Id} {
+		var byBackend, byGuest Session
+		s.Require().Equal(http.StatusCreated, s.serverClient.actingFor(s.guestClient).do(http.MethodPost,
+			"/v1/agents/sessions/"+id+"/fork", ForkSessionRequest{}, &byBackend))
+		s.Require().Equal(http.StatusCreated, s.guestClient.do(http.MethodPost,
+			"/v1/agents/sessions/"+id+"/fork", ForkSessionRequest{}, &byGuest))
+
+		s.Contains(s.heldSession(byBackend.Id).Tools(), "search", id)
+		s.True(s.heldSession(byBackend.Id).Spec().Scheduling.Enabled, id)
+		s.NotContains(s.heldSession(byGuest.Id).Tools(), "search", id)
+		s.False(s.heldSession(byGuest.Id).Spec().Scheduling.Enabled, id)
+	}
+}
+
+// A backend can still fork a guest's session whose config was deleted. With no config to read, the
+// fork keeps the guest's features.
+func (s *PermissionsSuite) TestABackendForkingAGuestsSessionOfADeletedConfigKeepsTheGuestsFeatures() {
+	configID := s.schedulingConfig()
+	opened := s.guestClient.createSession(CreateSessionRequest{ConfigId: &configID})
+	s.endHere(opened.Id)
+	s.Require().Equal(http.StatusNoContent, s.serverClient.do(http.MethodDelete, "/v1/agents/configs/"+configID, nil, nil))
+	s.forgetUnreadConfigLogs()
+
+	var forked Session
+	status := s.serverClient.actingFor(s.guestClient).do(http.MethodPost, "/v1/agents/sessions/"+opened.Id+"/fork", ForkSessionRequest{}, &forked)
+
+	s.Require().Equal(http.StatusCreated, status)
+	s.NotContains(s.heldSession(forked.Id).Tools(), "search")
+	s.Len(unreadConfigLines(s.logged, opened.Id), 1)
 }

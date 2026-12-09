@@ -130,6 +130,9 @@ func (s *Server) forkSession(ctx context.Context, request *forkSessionRequest) (
 	if err != nil {
 		return nil, invalidRequest(err.Error())
 	}
+	// A live parent's spec lacks what a device's check took out. A fork made from the row starts
+	// from the config, so a backend gets the same features both ways.
+	s.restoreDropped(ctx, request.Id, &spec)
 	// The connector bindings are the config's as it is now, even for a live parent. The
 	// session re-resolves the parent's selections against them and against the caller asking
 	// for the fork, and drops the ones the config no longer declares. A config deleted since
@@ -694,6 +697,7 @@ func (s *Server) carryOn(ctx context.Context, id string, refuse func(error) erro
 			}
 		}
 		otherKind = spec.CallerKind != KindFrom(ctx)
+		s.restoreDropped(ctx, id, &spec)
 	case errors.Is(failure, errUnknownSession):
 		if failure = s.refuseHomedElsewhere(ctx, id); failure != nil {
 			return nil, nil, failure
@@ -846,14 +850,9 @@ func (s *Server) reopenedFromRow(ctx context.Context, id string) (session.Spec, 
 	if row == nil || row.ConversationID == "" || row.UserID != CallerFrom(ctx).UserID {
 		return session.Spec{}, errUnknownSession
 	}
-	var spec session.Spec
-	if row.ConfigID != "" {
-		config, failure := s.configFor(ctx, row.CustomerID, &row.ConfigID, nil)
-		if failure != nil {
-			return session.Spec{}, failure
-		}
-		spec = session.FromConfig(*config)
-		actAs(&spec, config.Identity)
+	spec, failure := s.configSpec(ctx, row.CustomerID, row.ConfigID)
+	if failure != nil {
+		return session.Spec{}, failure
 	}
 	spec.ID = row.ID
 	spec.Reopened = row.CreatedAt
@@ -908,6 +907,39 @@ func (s *Server) reopenedFromRow(ctx context.Context, id string) (session.Spec, 
 		return session.Spec{}, err
 	}
 	return spec.Holding(session.Call{Type: call.CallType, ID: call.CallID}), nil
+}
+
+// restoreDropped gives a backend the features that the check took out of a device's session, as
+// the session's config has them now. A backend is not checked, so it gets the same features when
+// the session is read from its row. When the config cannot be read, for example because it was
+// deleted, the spec keeps the features it has. id names the session in the log line.
+func (s *Server) restoreDropped(ctx context.Context, id string, spec *session.Spec) {
+	if session.DeviceKind(KindFrom(ctx)) || !spec.HasDroppedFeatures() {
+		return
+	}
+	config, err := s.configSpec(ctx, spec.CustomerID, spec.ConfigID)
+	if err != nil {
+		if s.restoreLogs.Due(spec.CustomerID, time.Minute) {
+			s.logger.WarnContext(ctx, "could not read a session's config, so its backend gets the features a device had",
+				"session", id, "error", err)
+		}
+		return
+	}
+	spec.RestoreDropped(config)
+}
+
+// configSpec is the spec that the agent config configID makes. A session of no config has an empty id and an empty spec.
+func (s *Server) configSpec(ctx context.Context, customerID, configID string) (session.Spec, error) {
+	if configID == "" {
+		return session.Spec{}, nil
+	}
+	config, failure := s.configFor(ctx, customerID, &configID, nil)
+	if failure != nil {
+		return session.Spec{}, failure
+	}
+	spec := session.FromConfig(*config)
+	actAs(&spec, config.Identity)
+	return spec, nil
 }
 
 // forkRecall is the history a fork carried on reads out of its parent again: the parent's

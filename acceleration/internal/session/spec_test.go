@@ -601,6 +601,62 @@ func (s *SpecSuite) TestAForkCountsWhatItCopiedAsTheBackendsOnlyWhenTheBackendOp
 	s.Contains(configured, permission.SessionConnectors, "the config's bindings of a fork with no chosen connection")
 }
 
+// A backend that continues a device's session gets back each feature that the check took out and the
+// config turns on. A feature with a drop but no restore, or a wrong restore, would stay off.
+func (s *SpecSuite) TestRestoreDroppedGivesBackEachFeatureTheConfigTurnsOn() {
+	config := Spec{
+		Text: true, VideoSource: "camera", configVideo: "camera", Scheduling: store.AgentScheduling{Enabled: true},
+		ConnectorBindings: []store.ConnectorBinding{{Name: "crm", RequireApproval: []string{"delete"}}, {Name: "docs"}},
+		Sandbox:           "e2b", ImageTarget: "image-1", Agents: []store.ChildAgent{{}},
+	}
+	_, turnedOn := config.features()
+	for _, feature := range guardedFeatures {
+		if feature.configured == nil {
+			continue
+		}
+		s.Run(string(feature.name), func() {
+			s.Require().Contains(turnedOn, feature.name, "the config turns the feature on")
+			spec := config
+			s.Require().NoError(spec.dropIn(guardedFeatures, []permission.Name{feature.name}))
+			_, left := spec.features()
+			s.Require().NotContains(left, feature.name, "the check took it out")
+			s.Require().True(spec.HasDroppedFeatures())
+
+			spec.RestoreDropped(config)
+
+			_, restored := spec.features()
+			s.ElementsMatch(turnedOn, restored)
+			s.False(spec.HasDroppedFeatures())
+			s.False(spec.dropped(feature.name), "the skills may use it again")
+		})
+	}
+}
+
+// The config's video may have changed since the session opened. The restored video is then the
+// config's new one, so a later check still counts it as the config's and not as one the caller asked for.
+func (s *SpecSuite) TestRestoreDroppedTakesAnEditedVideoAsTheConfigs() {
+	spec := Spec{VideoSource: "camera", configVideo: "camera"}
+	s.Require().NoError(spec.dropIn(guardedFeatures, []permission.Name{permission.SessionVideo}))
+
+	spec.RestoreDropped(Spec{VideoSource: "screen", configVideo: "screen"})
+
+	asked, configured := spec.features()
+	s.Equal("screen", spec.VideoSource)
+	s.NotContains(asked, permission.SessionVideo)
+	s.Contains(configured, permission.SessionVideo)
+}
+
+// A fork's memory is taken out with no config behind it, so there is nothing to give back.
+func (s *SpecSuite) TestRestoreDroppedLeavesAFeatureWithNoRestore() {
+	spec := Spec{Memory: MemorySpec{UserID: "u"}}
+	s.Require().NoError(spec.dropIn(guardedFeatures, []permission.Name{permission.SessionMemory}))
+
+	spec.RestoreDropped(Spec{Memory: MemorySpec{UserID: "u"}})
+
+	s.Empty(spec.Memory.UserID)
+	s.False(spec.HasDroppedFeatures())
+}
+
 // A guest's fork that shadow let keep the backend's memory is the guest's own session after the
 // check. A carry-on of it still marked as the backend's would drop the memory instead of refusing it.
 func (s *SpecSuite) TestTheCheckForgetsThatTheBackendChoseAForksFeatures() {
