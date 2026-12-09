@@ -55,3 +55,20 @@ STREAM_ACCELERATION_CUSTOMER_ID=examples
 
 `agent.sync()` finds the directory `agent.yaml` marks and stores it before the call;
 `.agent_sync` records the md5, so a second run over the same files sends nothing.
+
+## Use Gnani for the whole conversation
+
+On a router with Prisma, Evon and Timbre enabled, set `GNANI_API_KEY` in the router’s environment and use this `agent.yaml` with the same example.
+
+```yaml
+name: simple_voice_ai
+mode: voice
+region: in
+sts: ""
+stt: gnani/prisma-v3.0
+llm: gnani/evon-v3.5
+tts: gnani/timbre-v3.0
+voice: Shivani
+```
+
+Rebuild and restart the local router after adding the providers, then run `uv run simple_voice_ai.py` as above. Ask “What is the capital of France?” and listen for the spoken answer. Prisma sends the transcript when you finish speaking. Evon answers with thinking off by default, and Timbre streams the reply in the selected voice.
