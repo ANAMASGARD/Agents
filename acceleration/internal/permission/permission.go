@@ -29,6 +29,8 @@ const (
 	ToolApprove       Name = "tool.approve"
 	TurnCreate        Name = "turn.create"
 	TurnRewrite       Name = "turn.rewrite"
+	TurnSettings      Name = "turn.settings"
+	TurnFiles         Name = "turn.files"
 	TaskRead          Name = "task.read"
 	TaskManage        Name = "task.manage"
 	SearchRun         Name = "search.run"
@@ -42,7 +44,7 @@ const (
 var All = []Name{
 	SessionCreate, SessionRead, SessionList, SessionUpdate, SessionStop, SessionDelete,
 	SessionVoice, SessionVideo, SessionMemory, SessionIncognito, SessionNavigate,
-	SessionConnectors, SessionTools, ToolApprove, TurnCreate, TurnRewrite,
+	SessionConnectors, SessionTools, ToolApprove, TurnCreate, TurnRewrite, TurnSettings, TurnFiles,
 	TaskRead, TaskManage, SearchRun, SandboxRun, ImageGenerate, AgentDelegate,
 }
 
@@ -64,7 +66,7 @@ func of(names ...Name) permissions {
 var userPermissions = of(
 	SessionCreate, SessionRead, SessionList, SessionUpdate, SessionStop, SessionDelete,
 	SessionVoice, SessionVideo, SessionMemory, SessionIncognito, SessionNavigate,
-	SessionConnectors, SessionTools, ToolApprove, TurnCreate, TurnRewrite,
+	SessionConnectors, SessionTools, ToolApprove, TurnCreate, TurnRewrite, TurnSettings, TurnFiles,
 	TaskRead, TaskManage, SearchRun, SandboxRun, ImageGenerate, AgentDelegate,
 )
 
@@ -217,6 +219,13 @@ const ResponseVideos = "createResponse.videos"
 // ResponseAudio is createResponse with a voice note. Its handler asks for it, since only the body tells it apart.
 const ResponseAudio = "createResponse.audio"
 
+// ResponseSettings is createResponse with max_output_tokens or reasoning_effort. Its handler asks for it, since only
+// the body tells it apart.
+const ResponseSettings = "createResponse.settings"
+
+// ResponseFiles is createResponse with files. Its handler asks for it, since only the body tells it apart.
+const ResponseFiles = "createResponse.files"
+
 // Variants lists the permissions that only the request body shows, such as a clip (session.video) or a
 // voice note (session.voice).
 var Variants = map[string][]Name{
@@ -226,4 +235,8 @@ var Variants = map[string][]Name{
 	ResponseVideos: {SessionVideo},
 	// The router pays to transcribe a voice note.
 	ResponseAudio: {SessionVoice},
+	// A larger output budget or a longer think raises what one turn costs the app.
+	ResponseSettings: {TurnSettings},
+	// The router pays to read a file, and it stays in the context of every later turn.
+	ResponseFiles: {TurnFiles},
 }

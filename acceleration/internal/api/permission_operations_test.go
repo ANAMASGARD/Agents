@@ -74,6 +74,35 @@ func TestEveryFieldADeviceSendsToOpenASessionIsGuardedOrFree(t *testing.T) {
 	}
 }
 
+// responseFields lists the permission each field of CreateResponseRequest needs. createResponse asks for one through
+// a row of permission.Variants, since only the body tells the field apart.
+var responseFields = map[string]permission.Name{
+	"audio": permission.SessionVoice, "files": permission.TurnFiles, "images": free,
+	"max_output_tokens": permission.TurnSettings, "reasoning_effort": permission.TurnSettings,
+	"replaces": permission.TurnRewrite, "request_id": free, "text": free, "ui_action": free,
+	"videos": permission.SessionVideo,
+}
+
+// A field a device sends to createResponse that names no permission is free to every device, as reasoning_effort and
+// files once were. This test fails until the field is in responseFields, with its permission or as free.
+func TestEveryFieldADeviceSendsToCreateAResponseIsGuardedOrFree(t *testing.T) {
+	var sent []string
+	for field := range reflect.TypeFor[CreateResponseRequest]().Fields() {
+		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		if field.Tag.Get("serverside") != "true" {
+			sent = append(sent, name)
+		}
+	}
+	require.ElementsMatch(t, sent, slices.Collect(maps.Keys(responseFields)))
+
+	variants := slices.Concat(slices.Collect(maps.Values(permission.Variants))...)
+	for field, name := range responseFields {
+		if name != free {
+			require.Contains(t, variants, name, "createResponse asks for no variant that needs %q, the permission of %s", name, field)
+		}
+	}
+}
+
 // Catches a route served by hand that names an operation with no row being opened to devices, or
 // answered with a refusal that tells a signed-in user to sign in.
 func TestAnOperationWithNoRowIsRefusedToASignedInUser(t *testing.T) {

@@ -50,14 +50,14 @@ var (
 	grantedToUsers = []Name{
 		SessionCreate, SessionRead, SessionList, SessionUpdate, SessionStop, SessionDelete,
 		SessionVoice, SessionVideo, SessionMemory, SessionIncognito, SessionNavigate,
-		SessionConnectors, SessionTools, ToolApprove, TurnCreate, TurnRewrite,
+		SessionConnectors, SessionTools, ToolApprove, TurnCreate, TurnRewrite, TurnSettings, TurnFiles,
 		TaskRead, TaskManage, SearchRun, SandboxRun, ImageGenerate, AgentDelegate,
 	}
 	grantedToGuests    = []Name{SessionCreate, SessionRead, SessionList, SessionStop, TurnCreate}
 	notGrantedToGuests = []Name{
 		SessionUpdate, SessionDelete, SessionVoice, SessionVideo, SessionMemory, SessionIncognito, SessionNavigate,
-		SessionConnectors, SessionTools, ToolApprove, TurnRewrite, TaskRead, TaskManage, SearchRun, SandboxRun,
-		ImageGenerate, AgentDelegate,
+		SessionConnectors, SessionTools, ToolApprove, TurnRewrite, TurnSettings, TurnFiles, TaskRead, TaskManage,
+		SearchRun, SandboxRun, ImageGenerate, AgentDelegate,
 	}
 )
 
@@ -193,7 +193,10 @@ func (s *PermissionSuite) TestEachOperationNeedsTheDesignsPermissions() {
 	for id, want := range design {
 		s.ElementsMatch(want, Operations[id], id)
 	}
-	s.Equal(map[string][]Name{ReplaceResponse: {TurnRewrite}, ResponseVideos: {SessionVideo}, ResponseAudio: {SessionVoice}}, Variants)
+	s.Equal(map[string][]Name{
+		ReplaceResponse: {TurnRewrite}, ResponseVideos: {SessionVideo}, ResponseAudio: {SessionVoice},
+		ResponseSettings: {TurnSettings}, ResponseFiles: {TurnFiles},
+	}, Variants)
 }
 
 // declaredNames returns the value of every constant or variable of type Name in the package's source files,

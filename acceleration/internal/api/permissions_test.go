@@ -376,6 +376,45 @@ func (s *PermissionsSuite) TestASignedInUsersRecordedClipIsNotRefused() {
 	s.NotEqual(errcode.PermissionDenied, code, status)
 }
 
+// A larger output budget or a longer think raises what one turn costs the app, so each needs turn.settings.
+func (s *PermissionsSuite) TestAGuestIsRefusedTheSettingsOfATurn() {
+	opened := s.guestClient.createSession(CreateSessionRequest{})
+
+	for field, asked := range settingsResponses {
+		status, code, message := s.refusedWith(s.guestClient, http.MethodPost, "/v1/agents/sessions/"+opened.Id+"/responses", asked)
+
+		s.Equal(http.StatusForbidden, status, field)
+		s.Equal(errcode.PermissionDenied, code, field)
+		s.Equal(`a guest cannot use "turn.settings": sign the user in, or send the request from your server`, message, field)
+	}
+}
+
+// A file is read at the router's cost and kept in every later turn's context, so it needs turn.files.
+func (s *PermissionsSuite) TestAGuestIsRefusedAFile() {
+	opened := s.guestClient.createSession(CreateSessionRequest{})
+
+	status, code, message := s.refusedWith(s.guestClient, http.MethodPost, "/v1/agents/sessions/"+opened.Id+"/responses", fileResponse)
+
+	s.Equal(http.StatusForbidden, status)
+	s.Equal(errcode.PermissionDenied, code)
+	s.Equal(`a guest cannot use "turn.files": sign the user in, or send the request from your server`, message)
+}
+
+// The control: a check that refused every device's settings or file would refuse the signed-in user's too.
+func (s *PermissionsSuite) TestASignedInUsersSettingsAndFileAreNotRefused() {
+	user := s.data.createUser()
+	opened := user.createSession(CreateSessionRequest{})
+
+	for field, asked := range map[string]CreateResponseRequest{
+		"reasoning_effort": settingsResponses["reasoning_effort"], "max_output_tokens": settingsResponses["max_output_tokens"],
+		"files": fileResponse,
+	} {
+		status, code, _ := s.refusedWith(user, http.MethodPost, "/v1/agents/sessions/"+opened.Id+"/responses", asked)
+
+		s.NotEqual(errcode.PermissionDenied, code, "%s: %d", field, status)
+	}
+}
+
 // A voice note is recorded voice that the router pays to transcribe, so it needs session.voice. A guest does not
 // have it.
 func (s *PermissionsSuite) TestAGuestIsRefusedAVoiceNoteAndItIsNotHeard() {
@@ -1033,6 +1072,22 @@ func (s *ShadowPermissionsSuite) TestAGuestsRecordedClipIsOnlyCounted() {
 	s.Equal(1.0, testutil.ToFloat64(counted)-before)
 }
 
+// In shadow a guest's settings and file go on, and each is counted as the refusal that enforce makes.
+func (s *ShadowPermissionsSuite) TestAGuestsSettingsAndFileAreOnlyCounted() {
+	opened := s.guestClient.createSession(CreateSessionRequest{})
+	for variant, asked := range map[string]CreateResponseRequest{
+		permission.ResponseSettings: settingsResponses["reasoning_effort"], permission.ResponseFiles: fileResponse,
+	} {
+		counted := permission.WouldRefuse.WithLabelValues(permission.CheckOperation, string(auth.KindGuest), variant)
+		before := testutil.ToFloat64(counted)
+
+		_, code, _ := s.refusedWith(s.guestClient, http.MethodPost, "/v1/agents/sessions/"+opened.Id+"/responses", asked)
+
+		s.NotEqual(errcode.PermissionDenied, code, variant)
+		s.Equal(1.0, testutil.ToFloat64(counted)-before, variant)
+	}
+}
+
 // In shadow a guest's voice note is heard and answered, and is counted as the refusal that enforce makes.
 func (s *ShadowPermissionsSuite) TestAGuestsVoiceNoteIsOnlyCounted() {
 	s.useApp(s.data.createApp())
@@ -1208,6 +1263,16 @@ func (s *RouterSuite) visionConfig() string {
 	}, &created))
 	return created.Id
 }
+
+// settingsResponses ask one question with each field that changes what the turn costs.
+var settingsResponses = map[string]CreateResponseRequest{
+	"reasoning_effort":  {Text: "Think it over.", ReasoningEffort: pointerTo("high")},
+	"max_output_tokens": {Text: "Tell me everything.", MaxOutputTokens: pointerTo(100000)},
+}
+
+// fileResponse asks about a file that is no PDF. Past the permission check, the router refuses it as unreadable.
+var fileResponse = CreateResponseRequest{RequestId: pointerTo("file-question"), Text: "What does it say?",
+	Files: &[]FileSource{{Url: "data:application/pdf;base64,AAAA"}}}
 
 // clipResponse asks about a recorded clip that is no video. Past the permission check, the router
 // refuses it when it reads the clip.
