@@ -50,8 +50,11 @@ Needs a `.env` with:
 STREAM_API_KEY=your_stream_key
 STREAM_API_SECRET=your_stream_secret
 STREAM_ACCELERATION_URL=http://localhost:8080
-STREAM_ACCELERATION_CUSTOMER_ID=examples
 ```
+
+For an authenticated router, leave `STREAM_ACCELERATION_CUSTOMER_ID` unset so the SDK
+sends a signed request. Set it to `examples` only when running a local router in
+`noauth` mode.
 
 `agent.sync()` finds the directory `agent.yaml` marks and stores it before the call;
 `.agent_sync` records the md5, so a second run over the same files sends nothing.
