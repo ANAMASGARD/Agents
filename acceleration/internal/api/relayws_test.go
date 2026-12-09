@@ -104,8 +104,8 @@ func (s *RelayedSessionSuite) TestAMintedGuestOnTheOtherNodeIsRefusedAToolApprov
 	s.Contains(refused["error"], `"tool.approve"`)
 }
 
-// The control: a check that took every socket from the other node for a guest's would refuse a
-// signed-in user's answer too.
+// The control: a signed-in user's tool_approval from the other node is not refused, so the guest check
+// does not treat every socket from the other node as a guest's.
 func (s *RelayedSessionSuite) TestASignedInUsersToolApprovalFromTheOtherNodeIsAnswered() {
 	watching := s.client.on(s.other).opens("/v1/agents/sessions/" + s.client.createSession(CreateSessionRequest{}).Id + "/events")
 
@@ -114,8 +114,8 @@ func (s *RelayedSessionSuite) TestASignedInUsersToolApprovalFromTheOtherNodeIsAn
 	s.Equal("call-1", s.await(watching, "tool_approval_ignored")["tool_call_id"])
 }
 
-// The refusal of a frame from the other node goes back to that socket alone, as it does for a socket on
-// the node that runs the session.
+// A refused frame's error goes to the socket that sent it and to no other socket. This holds for a socket
+// on another node as for one on the node that runs the session.
 func (s *RelayedSessionSuite) TestARefusedFrameFromTheOtherNodeIsAnsweredOnlyToTheSocketThatSentIt() {
 	s.refusedOnlyToTheSender(s.guestClient.on(s.other))
 }

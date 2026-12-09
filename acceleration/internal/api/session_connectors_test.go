@@ -443,8 +443,8 @@ func (s *SessionConnectorsSuite) TestTheBackendsTurnOnItsGuestsRunningSessionSti
 	s.NotNil(s.awaitingApprovalOn(events))
 }
 
-// A router-minted guest whose socket lands on another node sends its turn as a respond frame. The node
-// that runs the session must read the guest as the turn's sender, so the call is answered at once.
+// A router-minted guest sends a respond frame on a socket that landed on another node. The node running the
+// session must read the guest as the sender, so the call is refused at once and no approval is asked for.
 func (s *SessionConnectorsSuite) TestAMintedGuestsRespondFrameFromAnotherNodeIsAnsweredAtOnce() {
 	var minted GuestUser
 	s.Require().Equal(http.StatusCreated, s.anonymousClient.do(http.MethodPost, "/v1/agents/guests", nil, &minted))
@@ -468,8 +468,8 @@ func (s *SessionConnectorsSuite) TestTheBackendsRespondFrameFromAnotherNodeStill
 	s.NotNil(s.awaitingApprovalOn(events))
 }
 
-// runningWithApproval is a session the backend opened for guest, still running, whose config binds
-// crm with approval on echo, and watcher's socket on its events.
+// runningWithApproval opens a session for guest through the backend and returns it with a socket for
+// watcher on its events. The config binds crm and requires approval for echo.
 func (s *SessionConnectorsSuite) runningWithApproval(guest, watcher *testClient) (string, *websocket.Conn) {
 	connector := s.connector()
 	app, echo := s.connection(nil, connector)

@@ -811,8 +811,8 @@ func (s *ShadowPermissionsSuite) TestAGuestsToolApprovalOnTheEventsSocketIsOnlyC
 	s.Equal(1.0, testutil.ToFloat64(counted)-before)
 }
 
-// A router-minted guest whose socket lands on another node is still a guest on the node that runs the
-// session, so its tool_approval frame is counted there as a guest's, once.
+// A router-minted guest keeps its guest kind when its socket lands on another node. The node running the
+// session counts that socket's tool_approval once, as a guest's.
 func (s *ShadowPermissionsSuite) TestAMintedGuestsToolApprovalFromAnotherNodeIsCountedAsAGuestsOnce() {
 	var minted GuestUser
 	s.Require().Equal(http.StatusCreated, s.anonymousClient.do(http.MethodPost, "/v1/agents/guests", nil, &minted))
