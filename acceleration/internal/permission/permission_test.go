@@ -1,6 +1,15 @@
 package permission
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -12,41 +21,88 @@ import (
 
 type PermissionSuite struct {
 	suite.Suite
-	guestNames []Name
 }
 
 func TestPermissionSuite(t *testing.T) {
 	suite.Run(t, new(PermissionSuite))
 }
 
-func (s *PermissionSuite) SetupTest() {
-	s.guestNames = []Name{SessionCreate, SessionRead, SessionList, SessionStop, TurnCreate}
-}
-
-func (s *PermissionSuite) TestServerAndAuthenticatedCanDoEverything() {
-	for _, kind := range []auth.Kind{auth.KindServer, auth.KindAuthenticated} {
-		set := For(kind, routing.Caller{})
-		for _, name := range All {
-			s.True(set.Can(name), "%s %s", kind, name)
-		}
+func (s *PermissionSuite) TestServerCanDoEverything() {
+	set := For(auth.KindServer, routing.Caller{})
+	for _, name := range All {
+		s.True(set.Can(name), string(name))
 	}
 }
 
-// A permission added later but missing from All must still reach the signed-in kinds, and only them.
-func (s *PermissionSuite) TestSignedInKindsHaveAPermissionAllDoesNotList() {
-	unlisted := Name("image.create")
-	s.True(For(auth.KindServer, routing.Caller{}).Can(unlisted))
-	s.True(For(auth.KindAuthenticated, routing.Caller{}).Can(unlisted))
-	s.False(For(auth.KindGuest, routing.Caller{}).Can(unlisted))
-	s.False(For(auth.KindAnonymous, routing.Caller{}).Can(unlisted))
-	s.False(For(auth.KindAuthenticated, routing.Caller{Guest: true}).Can(unlisted), "a minted guest")
+// The names come from the source, not from All, so this test fails when someone declares a constant and forgets All.
+func (s *PermissionSuite) TestAllListsEveryDeclaredName() {
+	declared := s.declaredNames()
+	s.NotEmpty(declared)
+	for _, name := range declared {
+		s.True(s.contains(All, name), "%s is declared but missing from All, so the server loses it: add it to All", name)
+	}
+	s.Len(All, len(declared), "All lists a permission twice or one no constant declares, or two constants share a value")
+}
+
+// What each caller kind may do, written here and not read from permission.go, so a grant in the code that
+// covers more than this list (of(All...), or a Can that answers true for any name) is caught.
+var (
+	grantedToUsers = []Name{
+		SessionCreate, SessionRead, SessionList, SessionUpdate, SessionStop, SessionDelete,
+		SessionVoice, SessionVideo, SessionMemory, SessionIncognito, SessionNavigate,
+		SessionConnectors, SessionTools, ToolApprove, TurnCreate, TurnRewrite,
+		TaskRead, TaskManage, SearchRun, SandboxRun, ImageGenerate, AgentDelegate,
+	}
+	grantedToGuests    = []Name{SessionCreate, SessionRead, SessionList, SessionStop, TurnCreate}
+	notGrantedToGuests = []Name{
+		SessionUpdate, SessionDelete, SessionVoice, SessionVideo, SessionMemory, SessionIncognito, SessionNavigate,
+		SessionConnectors, SessionTools, ToolApprove, TurnRewrite, TaskRead, TaskManage, SearchRun, SandboxRun,
+		ImageGenerate, AgentDelegate,
+	}
+)
+
+// decision is what the test says about one caller kind: the permissions it has and the ones it does not have.
+type decision struct {
+	granted, notGranted []Name
+}
+
+// Every kind must name each declared permission in granted or in notGranted, and the code must answer as the test
+// says. A new permission is therefore a decision for each kind, and a grant that covers more than the list fails.
+func (s *PermissionSuite) TestEveryKindDecidesEveryPermission() {
+	declared := s.declaredNames()
+	decisions := map[auth.Kind]decision{
+		auth.KindServer:        {granted: declared},
+		auth.KindAuthenticated: {granted: grantedToUsers},
+		auth.KindGuest:         {granted: grantedToGuests, notGranted: notGrantedToGuests},
+		auth.KindAnonymous:     {granted: grantedToGuests, notGranted: notGrantedToGuests},
+	}
+	s.ElementsMatch(slices.Collect(maps.Keys(permissionsByCallerKind)), slices.Collect(maps.Keys(decisions)),
+		"every caller kind needs a decision here, and a decision for a kind that is gone is stale")
+	for kind, want := range decisions {
+		set := For(kind, routing.Caller{})
+		for _, name := range declared {
+			granted, refused := s.contains(want.granted, name), s.contains(want.notGranted, name)
+			s.False(granted && refused, "%s is both granted to %s and listed as not granted", name, kind)
+			s.True(granted || refused, "%s has no decision for %s: add it to the granted or the not granted list of %s in this test", name, kind, kind)
+			s.Equal(granted, set.Can(name), "%s for %s", name, kind)
+		}
+		s.False(set.Can(Name("not.declared")), "a name no constant declares reaches %s", kind)
+	}
+}
+
+func (s *PermissionSuite) TestDeclaredNamesReadsEveryWayToDeclareAName() {
+	s.T().Chdir(s.T().TempDir())
+	source := "package permission\n\nconst (\n\tA Name = \"a.one\"\n\tB = Name(\"b.two\")\n)\n\n" +
+		"var C Name = \"c.three\"\nvar D = Name(\"d.four\")\n\nconst E = \"not.a.name\"\n"
+	s.Require().NoError(os.WriteFile("forms.go", []byte(source), 0o600))
+	s.ElementsMatch([]Name{"a.one", "b.two", "c.three", "d.four"}, s.declaredNames())
 }
 
 func (s *PermissionSuite) TestGuestAndAnonymousCanDoExactlyTheGuestFive() {
 	for _, kind := range []auth.Kind{auth.KindGuest, auth.KindAnonymous} {
 		set := For(kind, routing.Caller{})
 		for _, name := range All {
-			s.Equal(s.contains(s.guestNames, name), set.Can(name), "%s %s", kind, name)
+			s.Equal(s.contains(grantedToGuests, name), set.Can(name), "%s %s", kind, name)
 		}
 		s.False(set.Can(SessionVoice))
 	}
@@ -138,6 +194,48 @@ func (s *PermissionSuite) TestEachOperationNeedsTheDesignsPermissions() {
 		s.ElementsMatch(want, Operations[id], id)
 	}
 	s.Equal(map[string][]Name{ReplaceResponse: {TurnRewrite}, ResponseVideos: {SessionVideo}, ResponseAudio: {SessionVoice}}, Variants)
+}
+
+// declaredNames returns the value of every constant or variable of type Name in the package's source files,
+// whether it is written as `X Name = "a.b"` or `X = Name("a.b")`.
+func (s *PermissionSuite) declaredNames() []Name {
+	files, err := filepath.Glob("*.go")
+	s.Require().NoError(err)
+	var declared []Name
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
+		s.Require().NoError(err)
+		for _, decl := range parsed.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.CONST && gen.Tok != token.VAR {
+				continue
+			}
+			for _, spec := range gen.Specs {
+				value := spec.(*ast.ValueSpec)
+				typ, ok := value.Type.(*ast.Ident)
+				typed := ok && typ.Name == "Name"
+				for _, expr := range value.Values {
+					if call, ok := expr.(*ast.CallExpr); ok && len(call.Args) == 1 {
+						if fun, ok := call.Fun.(*ast.Ident); ok && fun.Name == "Name" {
+							expr, typed = call.Args[0], true
+						}
+					}
+					if !typed {
+						continue
+					}
+					literal, ok := expr.(*ast.BasicLit)
+					s.Require().True(ok && literal.Kind == token.STRING, "%s: write a Name constant as a string literal", file)
+					text, err := strconv.Unquote(literal.Value)
+					s.Require().NoError(err)
+					declared = append(declared, Name(text))
+				}
+			}
+		}
+	}
+	return declared
 }
 
 func (s *PermissionSuite) contains(names []Name, name Name) bool {
