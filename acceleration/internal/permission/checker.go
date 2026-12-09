@@ -56,7 +56,7 @@ func (c *Checker) Operation(ctx context.Context, set Set, operation, appID strin
 	}
 	WouldRefuse.WithLabelValues(CheckOperation, string(set.CallerKind()), operation).Inc()
 	if c.logs.Due(appID+"\x00"+operation, time.Minute) {
-		// app_id is named here, since the context of a relayed socket frame does not carry it.
+		// app_id is named here, so the line names the app whatever context it is logged with.
 		c.logger.InfoContext(ctx, "would refuse a device an operation", "app_id", appID,
 			"kind", set.CallerKind(), "operation", operation, "listed", result.Listed, "missing", result.Missing)
 	}

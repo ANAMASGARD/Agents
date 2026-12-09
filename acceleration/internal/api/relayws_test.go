@@ -89,8 +89,8 @@ func (s *RelayedSessionSuite) TestADeviceOnTheOtherNodeCannotMakeTheAgentSpeak()
 	s.Contains(refused["error"], "server-side only")
 }
 
-// A guest the router minted holds a token of kind authenticated: the node running the session
-// reads it as a guest only when the relay says so, or it lets it answer approvals.
+// A guest the router minted holds a token of kind authenticated. The node running the session must
+// find out itself that the caller is a guest, or it lets the guest answer approvals.
 func (s *RelayedSessionSuite) TestAMintedGuestOnTheOtherNodeIsRefusedAToolApproval() {
 	var minted GuestUser
 	s.Require().Equal(http.StatusCreated, s.anonymousClient.do(http.MethodPost, "/v1/agents/guests", nil, &minted))
@@ -104,8 +104,18 @@ func (s *RelayedSessionSuite) TestAMintedGuestOnTheOtherNodeIsRefusedAToolApprov
 	s.Contains(refused["error"], `"tool.approve"`)
 }
 
-// The refusal of a frame from the other node goes back over the relay to that socket alone, as it does
-// for a socket on the node that runs the session.
+// The control: a check that took every socket from the other node for a guest's would refuse a
+// signed-in user's answer too.
+func (s *RelayedSessionSuite) TestASignedInUsersToolApprovalFromTheOtherNodeIsAnswered() {
+	watching := s.client.on(s.other).opens("/v1/agents/sessions/" + s.client.createSession(CreateSessionRequest{}).Id + "/events")
+
+	s.Require().NoError(watching.WriteJSON(map[string]any{"type": "tool_approval", "tool_call_id": "call-1", "allowed": true}))
+
+	s.Equal("call-1", s.await(watching, "tool_approval_ignored")["tool_call_id"])
+}
+
+// The refusal of a frame from the other node goes back to that socket alone, as it does for a socket on
+// the node that runs the session.
 func (s *RelayedSessionSuite) TestARefusedFrameFromTheOtherNodeIsAnsweredOnlyToTheSocketThatSentIt() {
 	s.refusedOnlyToTheSender(s.guestClient.on(s.other))
 }
